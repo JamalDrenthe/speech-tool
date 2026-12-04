@@ -3,5 +3,8 @@
   "description": "Advanced voice synthesis platform for high-fidelity audio generation, multi-character dialogue, and media transcription.",
   "requestFramePermissions": [
     "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]
 }

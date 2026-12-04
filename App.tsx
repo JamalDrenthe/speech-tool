@@ -3,7 +3,7 @@ import ControlPanel from './components/ControlPanel';
 import Header from './components/Header';
 import StaticWaveform from './components/StaticWaveform';
 import { generateSpeech, generateDialogue, transcribeMedia } from './services/geminiService';
-import { decodeBase64, decodeAudioData, bufferToWav, analyzeAudioBuffer } from './utils/audioUtils';
+import { decodeBase64, decodeAudioData, concatAudioBuffers, bufferToWav, analyzeAudioBuffer } from './utils/audioUtils';
 import { VoicePersona, AudioState, DialogueTurn, BatchItem, TranscribeOptions } from './types';
 import { Download, Play, Pause, RotateCcw, Volume2, AlertCircle, Repeat, Gauge, Sparkles, Command } from 'lucide-react';
 
@@ -203,8 +203,11 @@ const App: React.FC = () => {
     stopAudio();
 
     try {
-      const allPcmBytes: Uint8Array[] = [];
-      let totalLength = 0;
+      if (!audioContextRef.current) {
+        throw new Error("Audio Context not initialized");
+      }
+
+      const decodedBuffers: AudioBuffer[] = [];
 
       for (let i = 0; i < queue.length; i++) {
         const item = queue[i];
@@ -216,24 +219,28 @@ const App: React.FC = () => {
           base64Audio = await generateDialogue(item.turns, item.persona1, item.persona2);
         }
 
-        const pcmBytes = decodeBase64(base64Audio);
-        allPcmBytes.push(pcmBytes);
-        totalLength += pcmBytes.length;
+        const rawBytes = decodeBase64(base64Audio);
+        const decoded = await decodeAudioData(rawBytes, audioContextRef.current);
+        decodedBuffers.push(decoded);
       }
 
-      if (totalLength === 0) {
+      if (decodedBuffers.length === 0) {
         throw new Error("Batch execution returned no audio data.");
       }
 
-      // Seamlessly concatenate raw PCM streams
-      const combinedPcm = new Uint8Array(totalLength);
-      let offset = 0;
-      for (const bytes of allPcmBytes) {
-        combinedPcm.set(bytes, offset);
-        offset += bytes.length;
-      }
+      const combinedBuffer = concatAudioBuffers(decodedBuffers, audioContextRef.current);
+      const { bpm, key } = analyzeAudioBuffer(combinedBuffer);
 
-      await processAndPlayAudioBytes(combinedPcm);
+      setAudioState(prev => ({
+        ...prev,
+        isLoading: false,
+        buffer: combinedBuffer,
+        duration: combinedBuffer.duration,
+        bpm,
+        key
+      }));
+      setCurrentTime(0);
+      pausedAtRef.current = 0;
     } catch (error: any) {
       setAudioState(prev => ({
         ...prev,

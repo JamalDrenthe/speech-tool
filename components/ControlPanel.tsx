@@ -208,6 +208,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const [showCloneForm, setShowCloneForm] = useState(false);
   const [cloneState, setCloneState] = useState<CloneState>('idle');
   const [cloneName, setCloneName] = useState('');
+  const [cloneError, setCloneError] = useState('');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<BlobPart[]>([]);
 
@@ -602,10 +603,12 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
     setPersonaExtra('');
     setCloneName('');
     setCloneState('idle');
+    setCloneError('');
   };
 
   // --- Voice Cloning Handlers ---
   const startRecording = async () => {
+    setCloneError('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const mediaRecorder = new MediaRecorder(stream);
@@ -625,7 +628,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
       setCloneState('recording');
     } catch (err) {
       console.error("Error accessing microphone:", err);
-      alert("Microphone access is required to clone your voice.");
+      setCloneError("Microphone access is required to clone your voice.");
     }
   };
 
@@ -1491,6 +1494,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
       ) : (
         <div className="flex gap-3">
           <button
+            id="primary-generate-btn"
             onClick={handleGenerate}
             disabled={isLoading || (mode === 'single' ? !text.trim() : dialogueTurns.filter(t => t.text.trim()).length === 0)}
             className="flex-1 py-4 px-6 bg-[#E6EAF0] hover:bg-white text-[#121317] font-bold text-lg rounded-full shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 transition-all duration-200 active:scale-[0.99]"
@@ -1684,6 +1688,9 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
                     <p className="text-sm font-medium text-[#B7BFD9] mt-5">
                       {cloneState === 'idle' ? 'Click to begin calibration' : 'Recording... Click to stop'}
                     </p>
+                    {cloneError && (
+                      <p className="text-xs font-medium text-[#FC413D] mt-3 text-center">{cloneError}</p>
+                    )}
                   </div>
                 </>
               ) : cloneState === 'recorded' || cloneState === 'training' ? (

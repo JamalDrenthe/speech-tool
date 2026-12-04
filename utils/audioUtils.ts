@@ -28,7 +28,7 @@ export async function decodeAudioData(
   }
 
   // Convert Uint8Array to Int16Array (Raw PCM data from Gemini)
-  const dataInt16 = new Int16Array(data.buffer);
+  const dataInt16 = new Int16Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 2));
   const frameCount = dataInt16.length / numChannels;
   const buffer = ctx.createBuffer(numChannels, frameCount, sampleRate);
 
@@ -40,6 +40,29 @@ export async function decodeAudioData(
     }
   }
   return buffer;
+}
+
+/**
+ * Concatenates multiple AudioBuffers sequentially into a single AudioBuffer.
+ */
+export function concatAudioBuffers(buffers: AudioBuffer[], ctx: AudioContext): AudioBuffer {
+  if (buffers.length === 1) return buffers[0];
+  const sampleRate = buffers[0].sampleRate;
+  const numChannels = Math.max(...buffers.map(b => b.numberOfChannels));
+  const totalLength = buffers.reduce((sum, b) => sum + b.length, 0);
+  const output = ctx.createBuffer(numChannels, totalLength, sampleRate);
+
+  for (let ch = 0; ch < numChannels; ch++) {
+    const outData = output.getChannelData(ch);
+    let offset = 0;
+    for (const buf of buffers) {
+      const sourceChannel = Math.min(ch, buf.numberOfChannels - 1);
+      outData.set(buf.getChannelData(sourceChannel), offset);
+      offset += buf.length;
+    }
+  }
+
+  return output;
 }
 
 /**
