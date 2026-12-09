@@ -1,36 +1,64 @@
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Modality } from '@google/genai';
 import type { Request, Response } from 'express';
 import type { VoicePersona, DialogueTurn, TranscribeOptions } from './types.ts';
-import { generateBarkSpeech } from './services/barkService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Load local .env files if present (Node 22 built-in)
+for (const envFile of ['.env', '.env.local']) {
+  const fullPath = path.join(__dirname, envFile);
+  if (fs.existsSync(fullPath) && typeof process.loadEnvFile === 'function') {
+    try {
+      process.loadEnvFile(fullPath);
+    } catch {
+      // Ignore malformed or unreadable env files
+    }
+  }
+}
+
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY || '',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+const getConfiguredApiKey = (): string => {
+  return (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim();
+};
 
-// speechMetadata and speechConfig require v1beta (SDK 3.0+ defaults to v1).
-const ttsAi = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY || '',
-  apiVersion: 'v1beta',
-  httpOptions: {
-    headers: {
-      'User-Agent': 'aistudio-build',
-    },
-  },
-});
+const MISSING_KEY_ERROR_MESSAGE = "you don't have enough credits click here to buy credits";
+
+let cachedKey = '';
+let cachedAi: GoogleGenAI | null = null;
+let cachedTtsAi: GoogleGenAI | null = null;
+
+const getAiClients = (): { ai: GoogleGenAI; ttsAi: GoogleGenAI } => {
+  const apiKey = getConfiguredApiKey();
+  if (!cachedAi || !cachedTtsAi || apiKey !== cachedKey) {
+    cachedKey = apiKey;
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    // speechMetadata and speechConfig require v1beta (SDK 3.0+ defaults to v1).
+    cachedTtsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return { ai: cachedAi, ttsAi: cachedTtsAi };
+};
 
 const GEMINI_SUPPORTED_VOICES: Record<string, string> = {
   Puck: 'Puck',
@@ -67,29 +95,15 @@ const formatTempoInstruction = (tempo?: string): string => {
   return `at a ${lower} pace`;
 };
 
-const isAuthOrQuotaError = (error: unknown): boolean => {
-  const err = error as { status?: number; code?: number; message?: string };
-  const status = err?.status ?? err?.code;
-  if (status === 400 || status === 401 || status === 403 || status === 429) {
-    return true;
-  }
-  const msg = String(err?.message || '').toUpperCase();
-  return (
-    msg.includes('API_KEY_INVALID') ||
-    msg.includes('PERMISSION_DENIED') ||
-    msg.includes('RESOURCE_EXHAUSTED')
-  );
-};
-
 const formatGeminiError = (error: unknown, fallbackMessage: string): { status: number; message: string } => {
   const err = error as { status?: number; code?: number; message?: string };
   const status = typeof err?.status === 'number' ? err.status : 500;
   const msg = String(err?.message || '');
 
-  if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || status === 403) {
+  if (msg.includes('API_KEY_INVALID') || msg.includes('PERMISSION_DENIED') || status === 403 || status === 401) {
     return {
-      status: 403,
-      message: 'Gemini API key is invalid or unauthorized. Please check Settings > Secrets.',
+      status: status === 401 ? 401 : 403,
+      message: 'Gemini API key is invalid or unauthorized. Please check GEMINI_API_KEY in Settings > Secrets.',
     };
   }
   if (msg.includes('RESOURCE_EXHAUSTED') || status === 429) {
@@ -101,7 +115,7 @@ const formatGeminiError = (error: unknown, fallbackMessage: string): { status: n
 
   return {
     status: status >= 400 && status < 600 ? status : 500,
-    message: fallbackMessage,
+    message: msg ? `${fallbackMessage} (${msg})` : fallbackMessage,
   };
 };
 
@@ -123,10 +137,12 @@ async function startServer() {
       return;
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured. Please check Settings > Secrets.' });
+    if (!getConfiguredApiKey()) {
+      res.status(500).json({ error: MISSING_KEY_ERROR_MESSAGE });
       return;
     }
+
+    const { ttsAi } = getAiClients();
 
     const styleInstructions: string[] = [];
     if (persona?.stylePrompt) styleInstructions.push(persona.stylePrompt);
@@ -174,23 +190,9 @@ async function startServer() {
 
       res.json({ audioBase64: base64Audio });
     } catch (error) {
-      console.warn('Gemini single TTS error:', error);
-
-      if (isAuthOrQuotaError(error)) {
-        const formatted = formatGeminiError(error, 'Failed to generate speech.');
-        res.status(formatted.status).json({ error: formatted.message });
-        return;
-      }
-
-      try {
-        const barkAudio = await generateBarkSpeech(text, persona?.name, tempo);
-        res.json({ audioBase64: barkAudio });
-      } catch (barkError) {
-        console.error('Bark fallback error:', barkError);
-        res.status(500).json({
-          error: 'Failed to generate speech. Please try again in a few moments.',
-        });
-      }
+      console.error('Gemini single TTS error:', error);
+      const formatted = formatGeminiError(error, 'Failed to generate speech. Please try again.');
+      res.status(formatted.status).json({ error: formatted.message });
     }
   });
 
@@ -206,10 +208,12 @@ async function startServer() {
       return;
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured. Please check Settings > Secrets.' });
+    if (!getConfiguredApiKey()) {
+      res.status(500).json({ error: MISSING_KEY_ERROR_MESSAGE });
       return;
     }
+
+    const { ttsAi } = getAiClients();
 
     try {
       const parts = turns.map((turn) => {
@@ -295,10 +299,12 @@ async function startServer() {
       return;
     }
 
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(500).json({ error: 'GEMINI_API_KEY is not configured. Please check Settings > Secrets.' });
+    if (!getConfiguredApiKey()) {
+      res.status(500).json({ error: MISSING_KEY_ERROR_MESSAGE });
       return;
     }
+
+    const { ai } = getAiClients();
 
     const mode = options?.mode || 'verbatim';
     const includeTimestamps = options?.timestamps !== false;

@@ -1,16 +1,97 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  MotionConfig,
+  motion,
+  AnimatePresence,
+  useScroll,
+  useTransform,
+} from 'framer-motion';
 import ControlPanel from './components/ControlPanel';
 import Header from './components/Header';
 import StaticWaveform from './components/StaticWaveform';
+import TiltCard from './components/TiltCard';
 import { generateSpeech, generateDialogue, transcribeMedia } from './services/geminiService';
-import { decodeBase64, decodeAudioData, concatAudioBuffers, bufferToWav, analyzeAudioBuffer } from './utils/audioUtils';
+import {
+  decodeBase64,
+  decodeAudioData,
+  concatAudioBuffers,
+  bufferToWav,
+  analyzeAudioBuffer
+} from './utils/audioUtils';
+import {
+  EASE_OUT_EXPO,
+  SPRING_SNAPPY,
+  SCROLL_SECTION_VARIANTS,
+} from './utils/motionPresets';
 import { VoicePersona, AudioState, DialogueTurn, BatchItem, TranscribeOptions } from './types';
-import { Download, Play, Pause, RotateCcw, Volume2, AlertCircle, Repeat, Gauge, Sparkles, Command } from 'lucide-react';
+import {
+  Download,
+  Play,
+  Pause,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  AlertCircle,
+  Repeat,
+  Gauge,
+  X,
+  Loader2,
+  History,
+  Mic,
+  MessageSquare,
+  FileText,
+  ArrowUpRight
+} from 'lucide-react';
+
+interface RecentTake {
+  id: string;
+  label: string;
+  duration: number;
+  buffer: AudioBuffer;
+  bpm?: number;
+  key?: string;
+}
+
+type StudioMode = 'single' | 'dialogue' | 'transcribe' | 'batch';
+
+const WORKFLOW_CARDS: {
+  mode: StudioMode;
+  title: string;
+  subtitle: string;
+  description: string;
+  accentVar: string;
+  icon: 'mic' | 'dialogue' | 'transcribe';
+}[] = [
+  {
+    mode: 'single',
+    title: 'Single & Batch Narration',
+    subtitle: '12+ Voice Personas',
+    description: 'Shape delivery with emotion presets, pacing control, inline stage cues, and multi-script batch rendering.',
+    accentVar: 'var(--accent)',
+    icon: 'mic',
+  },
+  {
+    mode: 'dialogue',
+    title: 'Two-Speaker Dialogue',
+    subtitle: 'Turn-by-Turn Casting',
+    description: 'Cast two distinct voices, reorder and edit lines, apply scene templates, and save reusable scripts.',
+    accentVar: 'var(--emerald)',
+    icon: 'dialogue',
+  },
+  {
+    mode: 'transcribe',
+    title: 'Media Transcription',
+    subtitle: 'Upload or Record Mic',
+    description: 'Extract verbatim transcripts, editorial summaries, or SRT subtitles with timestamps and speaker labels.',
+    accentVar: 'var(--accent-hover)',
+    icon: 'transcribe',
+  },
+];
 
 const App: React.FC = () => {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => (
+  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
     localStorage.getItem('speech-tool-theme') === 'light' ? 'light' : 'dark'
-  ));
+  );
   const [audioState, setAudioState] = useState<AudioState>({
     buffer: null,
     isPlaying: false,
@@ -24,31 +105,35 @@ const App: React.FC = () => {
   const [currentTime, setCurrentTime] = useState(0);
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
   const [isLooping, setIsLooping] = useState<boolean>(false);
+  const [volume, setVolume] = useState<number>(1.0);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [recentTakes, setRecentTakes] = useState<RecentTake[]>([]);
+  const [activeTakeId, setActiveTakeId] = useState<string | null>(null);
+  const [requestedMode, setRequestedMode] = useState<{ mode: StudioMode; nonce: number } | undefined>(undefined);
 
-  // Audio Context Refs
   const audioContextRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
   const startTimeRef = useRef<number>(0);
   const pausedAtRef = useRef<number>(0);
-  const welcomeRef = useRef<HTMLDivElement>(null);
+
+  const { scrollY } = useScroll();
+  const ambientGlowY = useTransform(scrollY, [0, 800], [0, -90]);
+  const ambientGlowOpacity = useTransform(scrollY, [0, 600], [0.95, 0.45]);
+  const heroTitleY = useTransform(scrollY, [0, 260], [0, -14]);
 
   useEffect(() => {
-    // Initialize AudioContext
-    const initAudio = () => {
-      const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
-      if (AudioContextClass) {
-        audioContextRef.current = new AudioContext({ sampleRate: 24000 });
-      }
-    };
-    initAudio();
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
-    // Initialize Houdini PaintWorklet
-    if ('paintWorklet' in CSS) {
-      try {
-        (CSS as any).paintWorklet.addModule('https://unpkg.com/css-houdini-ringparticles/dist/ringparticles.js');
-      } catch (e) {
-        console.warn("Could not load paint worklet", e);
-      }
+  useEffect(() => {
+    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (AudioContextClass) {
+      const ctx = new AudioContextClass({ sampleRate: 24000 });
+      const gain = ctx.createGain();
+      gain.connect(ctx.destination);
+      audioContextRef.current = ctx;
+      gainNodeRef.current = gain;
     }
 
     return () => {
@@ -56,104 +141,44 @@ const App: React.FC = () => {
     };
   }, []);
 
-  // Handle Houdini Interactive Background
   useEffect(() => {
-    const $welcome = welcomeRef.current;
-    if (!$welcome) return;
+    if (gainNodeRef.current) {
+      gainNodeRef.current.gain.value = isMuted ? 0 : volume;
+    }
+  }, [volume, isMuted]);
 
-    // Check if PaintWorklet is supported
-    const supportsPaintWorklet = 'paintWorklet' in CSS;
-    
-    if (!supportsPaintWorklet) {
-      // Fallback: Add CSS-based animated background
-      $welcome.style.background = `
-        radial-gradient(circle at 50% 0%, rgba(91, 156, 255, 0.08) 0%, transparent 38%),
-        linear-gradient(135deg, #090a0c 0%, #101114 100%)
-      `;
-      $welcome.style.backgroundSize = '140% 140%, 100% 100%';
-      $welcome.style.backgroundPosition = '50% 0%, 0% 0%';
-      $welcome.style.animation = 'gradientShift 20s ease-in-out infinite';
-      
-      // Add fallback animation keyframes if not already added
-      if (!document.getElementById('fallback-animations')) {
-        const style = document.createElement('style');
-        style.id = 'fallback-animations';
-        style.textContent = `
-          @keyframes gradientShift {
-            0%, 100% { background-position: 0% 50%, 100% 50%, 50% 50%, 0% 0%; }
-            25% { background-position: 100% 50%, 0% 50%, 30% 50%, 0% 0%; }
-            50% { background-position: 50% 50%, 50% 50%, 80% 50%, 0% 0%; }
-            75% { background-position: 0% 50%, 100% 50%, 20% 50%, 0% 0%; }
-          }
-          @keyframes pulse {
-            0%, 100% { opacity: 1; }
-            50% { opacity: 0.8; }
-          }
-        `;
-        document.head.appendChild(style);
+  const stopAudio = useCallback(() => {
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.stop();
+      } catch {
+        // Ignore if already stopped
       }
+      sourceNodeRef.current = null;
     }
-
-    if (supportsPaintWorklet) {
-      let isInteractive = false;
-      
-      // Apply initial styles for the worklet - Made more visible!
-      $welcome.style.setProperty('--ring-radius', '160');
-      $welcome.style.setProperty('--ring-thickness', '600');
-      $welcome.style.setProperty('--particle-count', '90');
-      $welcome.style.setProperty('--particle-rows', '14');
-      $welcome.style.setProperty('--particle-size', '2');
-      $welcome.style.setProperty('--particle-color', '#5B9CFF');
-      $welcome.style.setProperty('--particle-min-alpha', '0.08');
-      $welcome.style.setProperty('--particle-max-alpha', '0.35');
-      $welcome.style.setProperty('--seed', '42');
-      
-      // Add animations via inline style to ensure they apply
-      $welcome.style.animation = 'ripple 8s linear infinite, ring 8s ease-in-out infinite alternate';
-      $welcome.style.backgroundImage = 'paint(ring-particles)';
-      $welcome.style.transition = '--ring-x 1.5s ease-out, --ring-y 1.5s ease-out';
-
-      const handlePointerMove = (e: PointerEvent) => {
-        if (!isInteractive) {
-          isInteractive = true;
-        }
-        // Calculate percentage position
-        const x = (e.clientX / window.innerWidth) * 100;
-        const y = (e.clientY / window.innerHeight) * 100;
-        
-        $welcome.style.setProperty('--ring-x', x.toString());
-        $welcome.style.setProperty('--ring-y', y.toString());
-        $welcome.style.setProperty('--ring-interactive', '1');
-      };
-
-      const handlePointerLeave = () => {
-        isInteractive = false;
-        $welcome.style.setProperty('--ring-x', '50');
-        $welcome.style.setProperty('--ring-y', '50');
-        $welcome.style.setProperty('--ring-interactive', '0');
-      };
-
-      window.addEventListener('pointermove', handlePointerMove);
-      document.body.addEventListener('pointerleave', handlePointerLeave);
-
-      return () => {
-        window.removeEventListener('pointermove', handlePointerMove);
-        document.body.removeEventListener('pointerleave', handlePointerLeave);
-      };
-    }
+    pausedAtRef.current = 0;
+    setCurrentTime(0);
+    setAudioState(prev => ({ ...prev, isPlaying: false }));
   }, []);
 
-  // Timer for progress bar & static waveform playhead tracking
+  // Progress bar & waveform playhead loop
   useEffect(() => {
     let animationFrame: number;
+    const duration = audioState.buffer?.duration || 0;
+
     const updateTime = () => {
-      if (audioState.isPlaying && audioContextRef.current) {
-        const elapsed = audioContextRef.current.currentTime - startTimeRef.current;
-        if (elapsed >= (audioState.buffer?.duration || 0)) {
-          stopAudio();
-          setCurrentTime(audioState.buffer?.duration || 0);
+      if (audioState.isPlaying && audioContextRef.current && duration > 0) {
+        const elapsed = (audioContextRef.current.currentTime - startTimeRef.current) * playbackSpeed;
+        if (elapsed >= duration) {
+          if (isLooping) {
+            const wrapped = elapsed % duration;
+            setCurrentTime(wrapped);
+            animationFrame = requestAnimationFrame(updateTime);
+          } else {
+            stopAudio();
+          }
         } else {
-          setCurrentTime(elapsed);
+          setCurrentTime(Math.max(0, elapsed));
           animationFrame = requestAnimationFrame(updateTime);
         }
       }
@@ -164,37 +189,68 @@ const App: React.FC = () => {
     }
 
     return () => cancelAnimationFrame(animationFrame);
-  }, [audioState.isPlaying, audioState.buffer]);
+  }, [audioState.isPlaying, audioState.buffer, playbackSpeed, isLooping, stopAudio]);
 
-  const handleGenerateSingle = async (text: string, persona: VoicePersona, emotion: string, tempo: string) => {
+  const commitAudioBuffer = (audioBuffer: AudioBuffer, label: string) => {
+    const { bpm, key } = analyzeAudioBuffer(audioBuffer);
+    const takeId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    setAudioState(prev => ({
+      ...prev,
+      isLoading: false,
+      buffer: audioBuffer,
+      duration: audioBuffer.duration,
+      bpm,
+      key
+    }));
+    setCurrentTime(0);
+    pausedAtRef.current = 0;
+    setActiveTakeId(takeId);
+    setRecentTakes(prev => [
+      { id: takeId, label, duration: audioBuffer.duration, buffer: audioBuffer, bpm, key },
+      ...prev.slice(0, 4)
+    ]);
+  };
+
+  const processAndLoadAudio = async (base64Audio: string, label: string) => {
+    if (!audioContextRef.current) throw new Error('Audio Context not initialized');
+    const rawBytes = decodeBase64(base64Audio);
+    const audioBuffer = await decodeAudioData(rawBytes, audioContextRef.current);
+    commitAudioBuffer(audioBuffer, label);
+  };
+
+  const handleGenerateSingle = async (
+    text: string,
+    persona: VoicePersona,
+    emotion: string,
+    tempo: string
+  ) => {
     setAudioState(prev => ({ ...prev, isLoading: true, error: null }));
     stopAudio();
 
     try {
       const base64Audio = await generateSpeech(text, persona, emotion, tempo);
-      await processAndPlayAudio(base64Audio);
-    } catch (error: any) {
-      setAudioState(prev => ({
-        ...prev,
-        isLoading: false,
-        error: error.message || "Failed to generate speech"
-      }));
+      await processAndLoadAudio(base64Audio, `${persona.name} · ${text.slice(0, 28)}`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to generate speech';
+      setAudioState(prev => ({ ...prev, isLoading: false, error: msg }));
     }
   };
 
-  const handleGenerateDialogue = async (turns: DialogueTurn[], persona1: VoicePersona, persona2: VoicePersona) => {
+  const handleGenerateDialogue = async (
+    turns: DialogueTurn[],
+    persona1: VoicePersona,
+    persona2: VoicePersona
+  ) => {
     setAudioState(prev => ({ ...prev, isLoading: true, error: null }));
     stopAudio();
 
     try {
       const base64Audio = await generateDialogue(turns, persona1, persona2);
-      await processAndPlayAudio(base64Audio);
-    } catch (error: any) {
-      setAudioState(prev => ({
-        ...prev,
-        isLoading: false,
-        error: error.message || "Failed to generate dialogue"
-      }));
+      await processAndLoadAudio(base64Audio, `${persona1.name} & ${persona2.name}`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to generate dialogue';
+      setAudioState(prev => ({ ...prev, isLoading: false, error: msg }));
     }
   };
 
@@ -204,7 +260,7 @@ const App: React.FC = () => {
 
     try {
       if (!audioContextRef.current) {
-        throw new Error("Audio Context not initialized");
+        throw new Error('Audio Context not initialized');
       }
 
       const decodedBuffers: AudioBuffer[] = [];
@@ -225,28 +281,14 @@ const App: React.FC = () => {
       }
 
       if (decodedBuffers.length === 0) {
-        throw new Error("Batch execution returned no audio data.");
+        throw new Error('Batch execution returned no audio data.');
       }
 
       const combinedBuffer = concatAudioBuffers(decodedBuffers, audioContextRef.current);
-      const { bpm, key } = analyzeAudioBuffer(combinedBuffer);
-
-      setAudioState(prev => ({
-        ...prev,
-        isLoading: false,
-        buffer: combinedBuffer,
-        duration: combinedBuffer.duration,
-        bpm,
-        key
-      }));
-      setCurrentTime(0);
-      pausedAtRef.current = 0;
-    } catch (error: any) {
-      setAudioState(prev => ({
-        ...prev,
-        isLoading: false,
-        error: error.message || "Failed to process batch queue"
-      }));
+      commitAudioBuffer(combinedBuffer, `Batch (${queue.length} items)`);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to process batch queue';
+      setAudioState(prev => ({ ...prev, isLoading: false, error: msg }));
     }
   };
 
@@ -264,115 +306,94 @@ const App: React.FC = () => {
         }
       };
       reader.onerror = () => {
-        reject(new Error("Failed to read the media file."));
+        reject(new Error('Failed to read the media file.'));
       };
       reader.readAsDataURL(file);
     });
   };
 
-  const processAndPlayAudioBytes = async (rawBytes: Uint8Array) => {
-    if (!audioContextRef.current) throw new Error("Audio Context not initialized");
+  const playAudio = useCallback(
+    async (startOffset?: number) => {
+      if (!audioState.buffer || !audioContextRef.current || !gainNodeRef.current) return;
 
-    const audioBuffer = await decodeAudioData(rawBytes, audioContextRef.current);
-    
-    // Analyze Buffer for DSP stats
-    const { bpm, key } = analyzeAudioBuffer(audioBuffer);
+      if (audioContextRef.current.state === 'suspended') {
+        await audioContextRef.current.resume();
+      }
 
-    setAudioState(prev => ({
-      ...prev,
-      isLoading: false,
-      buffer: audioBuffer,
-      duration: audioBuffer.duration,
-      bpm,
-      key
-    }));
-    setCurrentTime(0);
-    pausedAtRef.current = 0;
-  };
+      if (sourceNodeRef.current) {
+        try {
+          sourceNodeRef.current.stop();
+        } catch {
+          // Ignore if already stopped
+        }
+        sourceNodeRef.current = null;
+      }
 
-  const processAndPlayAudio = async (base64Audio: string) => {
-    const rawBytes = decodeBase64(base64Audio);
-    await processAndPlayAudioBytes(rawBytes);
-  };
+      const source = audioContextRef.current.createBufferSource();
+      source.buffer = audioState.buffer;
+      source.playbackRate.value = playbackSpeed;
+      source.loop = isLooping;
+      source.connect(gainNodeRef.current);
 
-  const playAudio = useCallback(async (startOffset?: number) => {
-    if (!audioState.buffer || !audioContextRef.current) return;
+      const duration = audioState.buffer.duration || 0;
+      const requestedOffset = typeof startOffset === 'number' ? startOffset : pausedAtRef.current;
+      const safeOffset = requestedOffset >= duration ? 0 : Math.max(0, requestedOffset);
 
-    if (audioContextRef.current.state === 'suspended') {
-      await audioContextRef.current.resume();
-    }
+      source.start(0, safeOffset);
 
-    if (sourceNodeRef.current) {
+      startTimeRef.current = audioContextRef.current.currentTime - safeOffset / playbackSpeed;
+      sourceNodeRef.current = source;
+
+      setAudioState(prev => ({ ...prev, isPlaying: true }));
+    },
+    [audioState.buffer, playbackSpeed, isLooping]
+  );
+
+  const handleSeek = useCallback(
+    (time: number) => {
+      if (!audioState.buffer || !audioContextRef.current) return;
+      const clampedTime = Math.max(0, Math.min(time, audioState.buffer.duration));
+      const wasPlaying = audioState.isPlaying;
+
+      if (sourceNodeRef.current) {
+        try {
+          sourceNodeRef.current.stop();
+        } catch {
+          // Ignore
+        }
+        sourceNodeRef.current = null;
+      }
+
+      pausedAtRef.current = clampedTime;
+      setCurrentTime(clampedTime);
+
+      if (wasPlaying) {
+        playAudio(clampedTime);
+      }
+    },
+    [audioState.buffer, audioState.isPlaying, playAudio]
+  );
+
+  const pauseAudio = useCallback(() => {
+    if (sourceNodeRef.current && audioContextRef.current && audioState.buffer) {
       try {
         sourceNodeRef.current.stop();
-      } catch (e) {}
-      sourceNodeRef.current = null;
-    }
-
-    const source = audioContextRef.current.createBufferSource();
-    source.buffer = audioState.buffer;
-    source.playbackRate.value = playbackSpeed;
-    source.loop = isLooping;
-    
-    source.connect(audioContextRef.current.destination);
-
-    const offset = typeof startOffset === 'number' ? startOffset : pausedAtRef.current;
-    source.start(0, offset);
-    
-    startTimeRef.current = audioContextRef.current.currentTime - (offset / playbackSpeed);
-    sourceNodeRef.current = source;
-
-    setAudioState(prev => ({ ...prev, isPlaying: true }));
-  }, [audioState.buffer, playbackSpeed, isLooping]);
-
-  const handleSeek = useCallback((time: number) => {
-    if (!audioState.buffer || !audioContextRef.current) return;
-    const clampedTime = Math.max(0, Math.min(time, audioState.buffer.duration));
-    const wasPlaying = audioState.isPlaying;
-
-    if (sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.stop();
-      } catch (e) {}
-      sourceNodeRef.current = null;
-    }
-
-    pausedAtRef.current = clampedTime;
-    setCurrentTime(clampedTime);
-
-    if (wasPlaying) {
-      playAudio(clampedTime);
-    }
-  }, [audioState.buffer, audioState.isPlaying, playAudio]);
-
-  const pauseAudio = () => {
-    if (sourceNodeRef.current && audioContextRef.current) {
-      sourceNodeRef.current.stop();
-      sourceNodeRef.current = null;
-      pausedAtRef.current = audioContextRef.current.currentTime - startTimeRef.current;
-      setAudioState(prev => ({ ...prev, isPlaying: false }));
-    }
-  };
-
-  const stopAudio = () => {
-    if (sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.stop();
-      } catch (e) {
-        // Ignore errors if already stopped
+      } catch {
+        // Ignore
       }
       sourceNodeRef.current = null;
+      const elapsed = (audioContextRef.current.currentTime - startTimeRef.current) * playbackSpeed;
+      const duration = audioState.buffer.duration || 1;
+      pausedAtRef.current = isLooping ? elapsed % duration : Math.min(elapsed, duration);
+      setAudioState(prev => ({ ...prev, isPlaying: false }));
     }
-    pausedAtRef.current = 0;
-    setCurrentTime(0);
-    setAudioState(prev => ({ ...prev, isPlaying: false }));
-  };
+  }, [audioState.buffer, playbackSpeed, isLooping]);
 
   const changeSpeed = (speed: number) => {
     setPlaybackSpeed(speed);
     if (sourceNodeRef.current && audioState.isPlaying && audioContextRef.current) {
       sourceNodeRef.current.playbackRate.value = speed;
-      startTimeRef.current = audioContextRef.current.currentTime - (currentTime / speed);
+      startTimeRef.current = audioContextRef.current.currentTime - currentTime / speed;
     }
   };
 
@@ -386,10 +407,28 @@ const App: React.FC = () => {
     });
   };
 
+  const selectTake = (take: RecentTake) => {
+    stopAudio();
+    setActiveTakeId(take.id);
+    setAudioState({
+      buffer: take.buffer,
+      isPlaying: false,
+      isLoading: false,
+      error: null,
+      duration: take.duration,
+      bpm: take.bpm,
+      key: take.key
+    });
+  };
+
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      const isInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+      const isInput =
+        target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable;
 
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
@@ -417,7 +456,7 @@ const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [audioState.isPlaying, audioState.buffer, playAudio]);
+  }, [audioState.isPlaying, audioState.buffer, playAudio, pauseAudio, stopAudio]);
 
   const handleDownload = () => {
     if (!audioState.buffer) return;
@@ -425,7 +464,7 @@ const App: React.FC = () => {
     const url = URL.createObjectURL(wavBlob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `gemini-speech-${Date.now()}.wav`;
+    a.download = `speech-tool-${Date.now()}.wav`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -433,8 +472,9 @@ const App: React.FC = () => {
   };
 
   const formatTime = (time: number) => {
-    const min = Math.floor(time / 60);
-    const sec = Math.floor(time % 60);
+    const safe = Math.max(0, time);
+    const min = Math.floor(safe / 60);
+    const sec = Math.floor(safe % 60);
     return `${min}:${sec.toString().padStart(2, '0')}`;
   };
 
@@ -446,218 +486,481 @@ const App: React.FC = () => {
     });
   };
 
-  return (
-    <div ref={welcomeRef} id="welcome" data-theme={theme} className="min-h-screen text-[#E6EAF0] pb-20 relative">
-      <div className="absolute inset-0 z-0 bg-gradient-to-b from-transparent via-[#101114]/35 to-[#090a0c]/95 pointer-events-none"></div>
-      
-      <div className="relative z-10">
-        <Header theme={theme} onToggleTheme={toggleTheme} />
-        <section className="flex flex-col items-center justify-center pt-36 pb-16 px-4 text-center">
-          <div className="mb-6 inline-flex items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] text-[#a8abb3] backdrop-blur-md">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#5b9cff]" />
-            Voice production workspace
-          </div>
-          <h2 className="max-w-4xl text-5xl md:text-7xl font-semibold mb-6 tracking-[-0.05em] text-white">
-            <span className="text-white">Professional voice, clearly produced.</span>
-            <span className="text-[0.52em] text-[#a8abb3] font-normal tracking-[-0.02em] mt-4 block">Create speech, dialogue, and transcription from one focused workspace.</span>
-          </h2>
-          <p className="text-[#9b9da5] max-w-xl mx-auto text-base md:text-lg mb-8 font-light leading-relaxed">
-            Generate high-fidelity speech, orchestrate multi-character scenes, or turn media into searchable text.
-          </p>
-          <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.2em] text-[#6d717b]">
-            <span className="h-px w-8 bg-white/15" />
-            Production-ready output
-            <span className="h-px w-8 bg-white/15" />
-          </div>
-        </section>
+  const jumpToStudioMode = (targetMode: StudioMode) => {
+    setRequestedMode({ mode: targetMode, nonce: Date.now() });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
-        <main className="container mx-auto px-4 max-w-5xl">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            
-            <div className="lg:col-span-2 space-y-6">
-              <ControlPanel 
-                onGenerateSingle={handleGenerateSingle} 
+  return (
+    <MotionConfig reducedMotion="user">
+      <div id="top" data-theme={theme} className="studio-shell flex flex-col relative overflow-x-clip">
+        {/* Scroll-linked ambient studio backdrop glow */}
+        <motion.div
+          aria-hidden="true"
+          style={{ y: ambientGlowY, opacity: ambientGlowOpacity }}
+          className="pointer-events-none fixed inset-x-0 top-14 h-[420px] z-0"
+        >
+          <div
+            className="mx-auto max-w-5xl h-full blur-3xl opacity-35"
+            style={{
+              background:
+                'radial-gradient(ellipse 65% 55% at 50% 10%, var(--accent-soft), transparent 72%)',
+            }}
+          />
+        </motion.div>
+
+        <Header theme={theme} onToggleTheme={toggleTheme} />
+
+        <main className="relative z-10 flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 pb-20">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: EASE_OUT_EXPO }}
+            style={{ y: heroTitleY }}
+            className="mb-6"
+          >
+            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
+              Voice Production Studio
+            </h1>
+            <p className="text-sm text-[var(--text-muted)] mt-1 max-w-2xl">
+              Synthesize natural single-speaker narration, two-speaker dialogue, and media transcriptions from one workspace.
+            </p>
+          </motion.div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Primary Workspace Controls */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.04, ease: EASE_OUT_EXPO }}
+              className="lg:col-span-7 space-y-4"
+            >
+              <AnimatePresence>
+                {audioState.error && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                    transition={SPRING_SNAPPY}
+                    role="alert"
+                    className="p-3.5 rounded-xl bg-[var(--danger-soft)] border border-[var(--danger)]/30 flex items-center justify-between gap-3 text-[var(--danger)]"
+                  >
+                    <div className="flex items-center gap-2.5 text-sm font-medium">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{audioState.error}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setAudioState(prev => ({ ...prev, error: null }))}
+                      aria-label="Dismiss error"
+                      className="p-1 rounded hover:bg-[var(--danger)]/10"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <ControlPanel
+                onGenerateSingle={handleGenerateSingle}
                 onGenerateDialogue={handleGenerateDialogue}
                 onGenerateBatch={handleGenerateBatch}
                 onTranscribe={handleTranscribe}
-                isLoading={audioState.isLoading} 
+                isLoading={audioState.isLoading}
+                requestedMode={requestedMode}
               />
+            </motion.div>
 
-              {audioState.error && (
-                <div className="bg-[#FC413D]/10 border border-[#FC413D]/30 p-4 rounded-2xl flex items-center gap-3 text-[#FC413D] backdrop-blur-md">
-                  <AlertCircle className="w-5 h-5 flex-shrink-0" />
-                  <p className="text-sm font-medium">{audioState.error}</p>
-                </div>
-              )}
-            </div>
-
-            <div className="lg:col-span-1">
-              <div className="bg-[#101114]/90 border border-white/[0.08] rounded-2xl p-5 sticky top-28 backdrop-blur-xl shadow-[0_24px_80px_rgba(0,0,0,0.3)]">
-                <h3 className="text-sm font-semibold text-[#B7BFD9] uppercase tracking-wider mb-6 flex items-center gap-2">
-                  <Volume2 className="w-4 h-4" />
-                  Output signal
-                </h3>
-
-                {!audioState.buffer && !audioState.isLoading && (
-                  <div className="h-48 rounded-xl border border-dashed border-white/[0.12] flex flex-col items-center justify-center text-[#B7BFD9]/60 bg-white/[0.025]">
-                     <div className="p-4 bg-white/[0.06] rounded-xl mb-3 shadow-inner">
-                       <Play className="w-6 h-6 text-[#B7BFD9]/50 ml-1" />
-                     </div>
-                     <p className="text-sm font-medium">Awaiting synthesis</p>
+            {/* Output Monitor */}
+            <motion.aside
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.36, delay: 0.08, ease: EASE_OUT_EXPO }}
+              className="lg:col-span-5 lg:sticky lg:top-20 space-y-4"
+            >
+              <div className="studio-panel rounded-2xl p-5 sm:p-6 space-y-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Volume2 className="w-4 h-4 text-[var(--accent)]" />
+                    <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                      Output Monitor
+                    </h2>
                   </div>
-                )}
+                  {audioState.buffer && (
+                    <span className="text-xs font-mono tabular-nums text-[var(--text-muted)]">
+                      {formatTime(audioState.duration)} · 24 kHz
+                    </span>
+                  )}
+                </div>
 
-                {audioState.isLoading && (
-                   <div className="h-48 rounded-xl bg-white/[0.04] flex flex-col items-center justify-center animate-pulse border border-white/[0.06]">
-                      <div className="flex gap-1.5 mb-4">
-                         <div className="w-1.5 h-6 bg-indigo-500 rounded-full animate-[bounce_1s_infinite_0ms]"></div>
-                         <div className="w-1.5 h-10 bg-cyan-400 rounded-full animate-[bounce_1s_infinite_100ms]"></div>
-                         <div className="w-1.5 h-8 bg-indigo-500 rounded-full animate-[bounce_1s_infinite_200ms]"></div>
-                         <div className="w-1.5 h-12 bg-cyan-400 rounded-full animate-[bounce_1s_infinite_300ms]"></div>
-                         <div className="w-1.5 h-5 bg-indigo-500 rounded-full animate-[bounce_1s_infinite_400ms]"></div>
-                      </div>
-                      <p className="text-xs text-[#f5a623] font-medium typewriter uppercase tracking-widest">Synthesizing</p>
-                   </div>
-                )}
+                <AnimatePresence mode="wait">
+                  {audioState.isLoading ? (
+                    <motion.div
+                      key="loading-waveform"
+                      initial={{ opacity: 0, scale: 0.98 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.98 }}
+                      transition={{ duration: 0.2 }}
+                      className="h-36 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col items-center justify-center gap-2.5"
+                    >
+                      <Loader2 className="w-6 h-6 text-[var(--accent)] animate-spin" />
+                      <p className="text-xs font-medium text-[var(--text-secondary)]">
+                        Generating audio...
+                      </p>
+                    </motion.div>
+                  ) : (
+                    <motion.div
+                      key="static-waveform"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.2 }}
+                    >
+                      <StaticWaveform
+                        buffer={audioState.buffer}
+                        currentTime={currentTime}
+                        duration={audioState.duration}
+                        isPlaying={audioState.isPlaying}
+                        theme={theme}
+                        onSeek={handleSeek}
+                      />
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
-                {audioState.buffer && !audioState.isLoading && (
-                  <div className="space-y-5 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                    <StaticWaveform 
-                      buffer={audioState.buffer} 
-                      currentTime={currentTime} 
-                      duration={audioState.duration}
-                      isPlaying={audioState.isPlaying}
-                      onSeek={handleSeek}
-                    />
-                    
-                    <div className="space-y-2 px-1">
-                      <div className="flex justify-between text-xs text-[#B7BFD9] font-mono font-medium">
-                        <span>{formatTime(currentTime)}</span>
-                        <div className="flex items-center gap-2">
-                          {isLooping && (
-                            <span className="text-[10px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-400 border border-indigo-500/30">
-                              Loop on
-                            </span>
-                          )}
-                          <span>{formatTime(audioState.duration)}</span>
-                        </div>
-                      </div>
-                      {/* Interactive / progress bar track */}
-                      <div 
+                <AnimatePresence>
+                  {audioState.buffer && !audioState.isLoading && (
+                    <motion.div
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: 6 }}
+                      transition={{ duration: 0.22, ease: EASE_OUT_EXPO }}
+                      className="space-y-4"
+                    >
+                      {/* Seek Bar */}
+                      <div
                         onClick={(e) => {
                           const rect = e.currentTarget.getBoundingClientRect();
                           const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                           handleSeek(ratio * audioState.duration);
                         }}
-                        className="w-full h-1.5 bg-[#2F3034] rounded-full overflow-hidden cursor-pointer relative group/track"
+                        className="w-full h-1.5 rounded-full bg-[var(--bg-subtle)] overflow-hidden cursor-pointer"
                         title="Click to seek"
                       >
-                        <div 
-                          className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-75 ease-linear group-hover/track:brightness-125"
+                        <div
+                          className="h-full bg-[var(--accent)] transition-all duration-75"
                           style={{ width: `${(currentTime / (audioState.duration || 1)) * 100}%` }}
                         />
                       </div>
+
+                      {/* Speed & Volume */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="studio-surface rounded-lg p-2 flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] pl-1">
+                            <Gauge className="w-3.5 h-3.5" />
+                            <span>Speed</span>
+                          </span>
+                          <div className="flex items-center gap-0.5">
+                            {[0.75, 1.0, 1.25, 1.5, 2.0].map((speed) => (
+                              <button
+                                key={speed}
+                                type="button"
+                                onClick={() => changeSpeed(speed)}
+                                className={`px-2 py-1 rounded text-[11px] font-mono tabular-nums font-medium transition-colors ${
+                                  playbackSpeed === speed
+                                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]'
+                                }`}
+                              >
+                                {speed}x
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="studio-surface rounded-lg p-2 flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setIsMuted(!isMuted)}
+                            aria-label={isMuted ? 'Unmute output' : 'Mute output'}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                          >
+                            {isMuted || volume === 0 ? (
+                              <VolumeX className="w-3.5 h-3.5" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <input
+                            type="range"
+                            min="0"
+                            max="1"
+                            step="0.05"
+                            aria-label="Output volume"
+                            value={isMuted ? 0 : volume}
+                            onChange={(e) => {
+                              setIsMuted(false);
+                              setVolume(parseFloat(e.target.value));
+                            }}
+                            className="w-full accent-[var(--accent)] cursor-pointer h-1.5"
+                          />
+                          <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)] w-8 text-right">
+                            {Math.round((isMuted ? 0 : volume) * 100)}%
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Transport Controls */}
+                      <div className="grid grid-cols-3 gap-2">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={audioState.isPlaying ? pauseAudio : () => playAudio(currentTime)}
+                          className="studio-btn-primary h-10 text-sm"
+                        >
+                          {audioState.isPlaying ? (
+                            <>
+                              <Pause className="w-4 h-4 fill-current" />
+                              <span>Pause</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                              <span>Play</span>
+                            </>
+                          )}
+                        </motion.button>
+
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={toggleLoop}
+                          className={`studio-btn-secondary h-10 text-sm ${
+                            isLooping
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                              : ''
+                          }`}
+                        >
+                          <Repeat className="w-4 h-4" />
+                          <span>{isLooping ? 'Loop On' : 'Loop'}</span>
+                        </motion.button>
+
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={stopAudio}
+                          className="studio-btn-secondary h-10 text-sm"
+                        >
+                          <RotateCcw className="w-4 h-4" />
+                          <span>Reset</span>
+                        </motion.button>
+                      </div>
+
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        onClick={handleDownload}
+                        className="studio-btn-secondary w-full h-10 text-sm"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>Download WAV</span>
+                      </motion.button>
+
+                      {/* 3D Audio Metrics Cards */}
+                      <div className="grid grid-cols-2 gap-3 pt-4 border-t border-[var(--border-subtle)]">
+                        <TiltCard
+                          maxTilt={9}
+                          scaleOnHover={1.03}
+                          glareOpacity={0.18}
+                          className="studio-surface rounded-xl p-3.5"
+                        >
+                          <span className="block text-xs text-[var(--text-muted)] depth-layer-sm">
+                            Estimated Pace
+                          </span>
+                          <span className="text-sm font-mono tabular-nums font-medium text-[var(--text-primary)] mt-0.5 block depth-layer-md">
+                            {audioState.bpm || '—'} BPM
+                          </span>
+                        </TiltCard>
+                        <TiltCard
+                          maxTilt={9}
+                          scaleOnHover={1.03}
+                          glareOpacity={0.18}
+                          className="studio-surface rounded-xl p-3.5"
+                        >
+                          <span className="block text-xs text-[var(--text-muted)] depth-layer-sm">
+                            Pitch Center
+                          </span>
+                          <span className="text-sm font-mono tabular-nums font-medium text-[var(--text-primary)] mt-0.5 block depth-layer-md">
+                            {audioState.key || '—'}
+                          </span>
+                        </TiltCard>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                {/* Keyboard Shortcuts */}
+                <div className="pt-4 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                  <span className="flex items-center gap-1.5">
+                    <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                      Space
+                    </kbd>
+                    Play / Pause
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                      R
+                    </kbd>
+                    Reset
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)]">
+                      ⌘+Enter
+                    </kbd>
+                    Generate
+                  </span>
+                </div>
+              </div>
+
+              {/* Session Recent Takes */}
+              <AnimatePresence>
+                {recentTakes.length > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 12 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 8 }}
+                    transition={SPRING_SNAPPY}
+                    className="studio-panel rounded-2xl p-5 space-y-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <History className="w-4 h-4 text-[var(--text-muted)]" />
+                      <h3 className="font-display text-xs font-semibold text-[var(--text-secondary)]">
+                        Recent Takes
+                      </h3>
                     </div>
 
-                    {/* Speed Selector Pills */}
-                    <div className="flex items-center justify-between bg-white/[0.03] border border-white/[0.06] rounded-xl p-1.5">
-                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#8f929b] pl-2 uppercase tracking-wider">
-                        <Gauge className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>Speed</span>
-                      </div>
-                      <div className="flex items-center gap-1">
-                        {[0.75, 1.0, 1.25, 1.5, 2.0].map((speed) => (
-                          <button
-                            key={speed}
-                            onClick={() => changeSpeed(speed)}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-mono font-semibold transition-all ${
-                              playbackSpeed === speed
-                                ? 'bg-white/15 text-white shadow-sm border border-white/20'
-                                : 'text-[#8f929b] hover:text-white hover:bg-white/[0.05]'
+                    <div className="space-y-2">
+                      {recentTakes.map(take => {
+                        const isActive = take.id === activeTakeId;
+                        return (
+                          <TiltCard
+                            key={take.id}
+                            role="button"
+                            tabIndex={0}
+                            maxTilt={6}
+                            scaleOnHover={1.015}
+                            glareOpacity={0.16}
+                            active={isActive}
+                            onClick={() => selectTake(take)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                selectTake(take);
+                              }
+                            }}
+                            className={`w-full py-2.5 px-3 rounded-xl border flex items-center justify-between gap-3 text-left cursor-pointer ${
+                              isActive
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
+                                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-secondary)]'
                             }`}
                           >
-                            {speed}x
-                          </button>
-                        ))}
-                      </div>
+                            <span className="text-xs font-medium truncate depth-layer-sm">{take.label}</span>
+                            <span className="text-xs font-mono tabular-nums text-[var(--text-muted)] shrink-0 depth-layer-sm">
+                              {formatTime(take.duration)}
+                            </span>
+                          </TiltCard>
+                        );
+                      })}
                     </div>
-
-                    <div className="grid grid-cols-3 gap-2 pt-1">
-                      <button
-                        onClick={audioState.isPlaying ? pauseAudio : () => playAudio(currentTime)}
-                        className="btn-primary col-span-1"
-                        title="Spacebar to toggle"
-                      >
-                        {audioState.isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                        {audioState.isPlaying ? 'Pause' : 'Play'}
-                      </button>
-                      
-                      <button
-                        onClick={toggleLoop}
-                        className={`btn-secondary flex items-center justify-center gap-1.5 transition-all ${
-                          isLooping ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' : ''
-                        }`}
-                        title="Toggle continuous looping"
-                      >
-                        <Repeat className={`w-4 h-4 ${isLooping ? 'text-indigo-400 animate-spin-slow' : ''}`} />
-                        Loop
-                      </button>
-
-                      <button
-                        onClick={stopAudio}
-                        className="btn-secondary flex items-center justify-center gap-1.5"
-                        title="Reset playback (R key)"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                        Reset
-                      </button>
-                    </div>
-
-                    <button
-                      onClick={handleDownload}
-                      className="btn-ghost w-full"
-                    >
-                      <Download className="w-4 h-4" />
-                      Download WAV Artifact
-                    </button>
-
-                    {/* Keyboard shortcuts subtle hints */}
-                    <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between text-[10px] text-[#6d717b] font-mono">
-                      <span className="flex items-center gap-1">
-                        <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[#A8ABB3] border border-white/[0.08]">Space</kbd> Play
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[#A8ABB3] border border-white/[0.08]">R</kbd> Reset
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[#A8ABB3] border border-white/[0.08]">⌘+Enter</kbd> Synthesize
-                      </span>
-                    </div>
-                  </div>
+                  </motion.div>
                 )}
+              </AnimatePresence>
+            </motion.aside>
+          </div>
 
-                {audioState.buffer && (
-                  <div className="mt-8 pt-6 border-t border-[rgba(230,234,240,0.06)]">
-                    <h4 className="text-[10px] font-bold text-[#45474D] uppercase tracking-widest mb-4">Verification Artifacts</h4>
-                    <div className="grid grid-cols-2 gap-2 text-sm">
-                      <div className="audio-analysis">
-                        <span className="analysis-label">Pacing</span>
-                        <span className="analysis-value">{audioState.bpm || 'N/A'} <span className="analysis-unit">BPM</span></span>
-                      </div>
-                      <div className="audio-analysis">
-                        <span className="analysis-label">Key Est.</span>
-                        <span className="analysis-value">{audioState.key || 'N/A'}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
+          {/* Scroll-triggered 3D Workflow Cards */}
+          <motion.section
+            aria-label="Studio workflows"
+            variants={SCROLL_SECTION_VARIANTS}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.18 }}
+            className="mt-14 pt-10 border-t border-[var(--border-subtle)]"
+          >
+            <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+              <div>
+                <h2 className="font-display text-lg sm:text-xl font-semibold tracking-tight text-[var(--text-primary)]">
+                  Production Workflows
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
+                  Jump directly into a synthesis or transcription mode.
+                </p>
               </div>
             </div>
 
-          </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {WORKFLOW_CARDS.map((card, index) => (
+                <motion.div
+                  key={card.mode}
+                  initial={{ opacity: 0, y: 24, rotateX: 8 }}
+                  whileInView={{ opacity: 1, y: 0, rotateX: 0 }}
+                  viewport={{ once: true, amount: 0.2 }}
+                  transition={{
+                    duration: 0.4,
+                    delay: index * 0.08,
+                    ease: EASE_OUT_EXPO,
+                  }}
+                  style={{ transformPerspective: 900 }}
+                >
+                  <TiltCard
+                    role="button"
+                    tabIndex={0}
+                    maxTilt={8}
+                    scaleOnHover={1.02}
+                    glareOpacity={0.22}
+                    onClick={() => jumpToStudioMode(card.mode)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        jumpToStudioMode(card.mode);
+                      }
+                    }}
+                    className="group h-full studio-panel rounded-2xl p-5 sm:p-6 cursor-pointer border border-[var(--border-subtle)] hover:border-[var(--accent-border)] flex flex-col justify-between gap-4"
+                  >
+                    <div className="space-y-3" style={{ transformStyle: 'preserve-3d' }}>
+                      <div className="flex items-center justify-between depth-layer-lg">
+                        <div
+                          className="w-10 h-10 rounded-xl flex items-center justify-center border border-[var(--border-subtle)] bg-[var(--bg-elevated)]"
+                          style={{ color: card.accentVar }}
+                        >
+                          {card.icon === 'mic' && <Mic className="w-4 h-4" />}
+                          {card.icon === 'dialogue' && <MessageSquare className="w-4 h-4" />}
+                          {card.icon === 'transcribe' && <FileText className="w-4 h-4" />}
+                        </div>
+                        <ArrowUpRight className="w-4 h-4 text-[var(--text-muted)] group-hover:text-[var(--accent)] transition-colors" />
+                      </div>
+
+                      <div className="depth-layer-md">
+                        <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--text-muted)]">
+                          {card.subtitle}
+                        </div>
+                        <h3 className="font-display text-base font-semibold text-[var(--text-primary)] mt-1">
+                          {card.title}
+                        </h3>
+                      </div>
+
+                      <p className="text-xs sm:text-sm leading-relaxed text-[var(--text-muted)] depth-layer-sm">
+                        {card.description}
+                      </p>
+                    </div>
+                  </TiltCard>
+                </motion.div>
+              ))}
+            </div>
+          </motion.section>
         </main>
       </div>
-    </div>
+    </MotionConfig>
   );
 };
 

@@ -18,7 +18,7 @@ export interface VoicePersona {
   name: string;
   description: string;
   baseVoice: VoiceName;
-  stylePrompt?: string; // Instructions for Gemini/Bark, e.g., "cheerfully", "like an authoritative host"
+  stylePrompt?: string; // Instructions for Gemini, e.g., "cheerfully", "like an authoritative host"
   emotion?: string;     // Explicitly track emotion for UI editing
   tempo?: string;       // Explicitly track tempo for UI editing
   extraPrompt?: string; // Track any additional quirks for UI editing

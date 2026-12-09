@@ -1,14 +1,30 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Play, Pause, Loader2, Sparkles, Volume2, Plus, X, Trash2, Mic, Square, Activity, 
-  MessageSquare, User, ArrowLeftRight, SlidersHorizontal, FileText, Upload, Save, 
-  FolderOpen, Clock, Edit2, ListOrdered, ListPlus, BookOpen, Wand2, Copy, Check, 
-  Download, Languages, FileCheck, Timer, Share2, RotateCcw
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Play, Pause, Loader2, Volume2, Plus, X, Trash2, Mic, Square,
+  MessageSquare, User, ArrowLeftRight, FileText, Upload, Save,
+  FolderOpen, Clock, Edit2, ListOrdered, ListPlus, BookOpen, Copy, Check,
+  Download, Languages, ChevronDown, RotateCcw
 } from 'lucide-react';
-import { 
-  VoiceName, DEFAULT_PERSONAS, VoicePersona, DialogueTurn, SavedScene, BatchItem, 
-  EMOTION_OPTIONS, TEMPO_OPTIONS, TranscribeMode, TranscribeOptions 
+import TiltCard from './TiltCard';
+import {
+  SPRING_SNAPPY,
+  SPRING_GENTLE,
+  PANEL_TAB_VARIANTS,
+  CARD_GRID_VARIANTS,
+  CARD_ITEM_VARIANTS,
+  SCROLL_SECTION_VARIANTS,
+  MODAL_BACKDROP_VARIANTS,
+  MODAL_DIALOG_VARIANTS,
+  EASE_OUT_EXPO,
+} from '../utils/motionPresets';
+import {
+  VoiceName, DEFAULT_PERSONAS, VoicePersona, DialogueTurn, SavedScene, BatchItem,
+  EMOTION_OPTIONS, TEMPO_OPTIONS, TranscribeMode, TranscribeOptions
 } from '../types';
+
+type CloneState = 'idle' | 'recording' | 'recorded' | 'training';
+type AppMode = 'single' | 'dialogue' | 'transcribe' | 'batch';
 
 interface ControlPanelProps {
   onGenerateSingle: (text: string, persona: VoicePersona, emotion: string, tempo: string) => void;
@@ -16,10 +32,8 @@ interface ControlPanelProps {
   onGenerateBatch: (queue: BatchItem[]) => void;
   onTranscribe?: (file: File, options?: TranscribeOptions) => Promise<string>;
   isLoading: boolean;
+  requestedMode?: { mode: AppMode; nonce: number };
 }
-
-type CloneState = 'idle' | 'recording' | 'recorded' | 'training';
-type AppMode = 'single' | 'dialogue' | 'transcribe' | 'batch';
 
 export const SOUND_FX_PILLS = [
   { label: 'Laughs', tag: '[laughs]' },
@@ -84,11 +98,23 @@ export const DIALOGUE_TEMPLATES: DialogueTemplate[] = [
   }
 ];
 
-const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerateDialogue, onGenerateBatch, onTranscribe, isLoading }) => {
-  // App Mode State
+const ControlPanel: React.FC<ControlPanelProps> = ({
+  onGenerateSingle,
+  onGenerateDialogue,
+  onGenerateBatch,
+  onTranscribe,
+  isLoading,
+  requestedMode
+}) => {
   const [mode, setMode] = useState<AppMode>('single');
+  const [swapRotationCount, setSwapRotationCount] = useState(0);
 
-  // Unified Editable Personas State (with auto-merge for new default personas)
+  useEffect(() => {
+    if (requestedMode?.mode) {
+      setMode(requestedMode.mode);
+    }
+  }, [requestedMode]);
+
   const [personas, setPersonas] = useState<VoicePersona[]>(() => {
     const savedApp = localStorage.getItem('appPersonas');
     if (savedApp) {
@@ -101,35 +127,36 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
         }
         return parsed;
       } catch (e) {
-        console.error("Failed to parse saved personas:", e);
+        console.error('Failed to parse saved personas:', e);
       }
     }
-    
-    // Fallback migration for older customized users
+
     const savedCustom = localStorage.getItem('customPersonas');
     if (savedCustom) {
       try {
         return [...DEFAULT_PERSONAS, ...JSON.parse(savedCustom)];
       } catch (e) {
-        console.error("Failed to parse custom personas:", e);
+        console.error('Failed to parse custom personas:', e);
       }
     }
     return DEFAULT_PERSONAS;
   });
 
   // Single Speaker State
-  const [text, setText] = useState('Initialize text-to-speech engine. System ready.');
+  const [text, setText] = useState('Welcome to Speech Tool. Write or paste your script here to generate studio-grade speech.');
   const [selectedPersonaId, setSelectedPersonaId] = useState<string>(DEFAULT_PERSONAS[0].id);
   const [activeEmotion, setActiveEmotion] = useState('Neutral');
   const [activeTempo, setActiveTempo] = useState('Normal');
+  const singleTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Dialogue Builder State
-  const [char1Id, setChar1Id] = useState<string>(DEFAULT_PERSONAS[0].id); // Puck
-  const [char2Id, setChar2Id] = useState<string>(DEFAULT_PERSONAS[1].id); // Kore
+  const [char1Id, setChar1Id] = useState<string>(DEFAULT_PERSONAS[0].id);
+  const [char2Id, setChar2Id] = useState<string>(DEFAULT_PERSONAS[1].id);
   const [dialogueTurns, setDialogueTurns] = useState<DialogueTurn[]>([
-    { id: '1', speaker: 1, text: "System check. Multi-agent framework initialized.", emotion: 'Professionally', tempo: 'Normal' },
-    { id: '2', speaker: 2, text: "Acknowledged. All systems optimal.", emotion: 'Neutral', tempo: 'Fast' }
+    { id: '1', speaker: 1, text: 'Good morning. Let us review the new product announcement script.', emotion: 'Professionally', tempo: 'Normal' },
+    { id: '2', speaker: 2, text: 'Sounds great. I will keep the pacing crisp and conversational.', emotion: 'Friendly', tempo: 'Normal' }
   ]);
+  const turnTextareaRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
   // Batch Queue State
   const [batchQueue, setBatchQueue] = useState<BatchItem[]>([]);
@@ -137,7 +164,12 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   // Saved Scenes State
   const [savedScenes, setSavedScenes] = useState<SavedScene[]>(() => {
     const saved = localStorage.getItem('savedScenes');
-    return saved ? JSON.parse(saved) : [];
+    if (!saved) return [];
+    try {
+      return JSON.parse(saved);
+    } catch {
+      return [];
+    }
   });
   const [showSaveSceneModal, setShowSaveSceneModal] = useState(false);
   const [showLoadSceneModal, setShowLoadSceneModal] = useState(false);
@@ -150,7 +182,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const [transcription, setTranscription] = useState('');
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcribeError, setTranscribeError] = useState('');
-  
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+
   // Pro Transcribe Configurations
   const [transcribeMode, setTranscribeMode] = useState<TranscribeMode>('verbatim');
   const [transcribeLanguage, setTranscribeLanguage] = useState<'auto' | 'nl' | 'en'>('auto');
@@ -162,16 +195,15 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const [previewAudioUrl, setPreviewAudioUrl] = useState<string | null>(null);
   const [previewIsPlaying, setPreviewIsPlaying] = useState<boolean>(false);
   const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
-  const recordingTimerRef = useRef<any>(null);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
-  
+
   // Transcribe Recording State
   const [transcribeRecordState, setTranscribeRecordState] = useState<'idle' | 'recording' | 'recorded'>('idle');
   const [recordedFile, setRecordedFile] = useState<File | null>(null);
   const transcribeRecorderRef = useRef<MediaRecorder | null>(null);
   const transcribeChunksRef = useRef<BlobPart[]>([]);
 
-  // Manage Preview Audio URL lifecycle
   useEffect(() => {
     const activeFile = transcribeInputMode === 'upload' ? selectedFile : recordedFile;
     if (activeFile) {
@@ -198,8 +230,6 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const [editingPersonaId, setEditingPersonaId] = useState<string | null>(null);
   const [newPersonaName, setNewPersonaName] = useState('');
   const [newPersonaBase, setNewPersonaBase] = useState<VoiceName>(VoiceName.Puck);
-  
-  // Advanced Style Builder State
   const [personaEmotion, setPersonaEmotion] = useState('Neutral');
   const [personaSpeed, setPersonaSpeed] = useState('Normal');
   const [personaExtra, setPersonaExtra] = useState('');
@@ -220,6 +250,26 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
     localStorage.setItem('savedScenes', JSON.stringify(savedScenes));
   }, [savedScenes]);
 
+  // Close open modals on Escape
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (showSaveSceneModal) setShowSaveSceneModal(false);
+      if (showLoadSceneModal) setShowLoadSceneModal(false);
+      if (showTemplateModal) setShowTemplateModal(false);
+      if (showCloneForm) {
+        setShowCloneForm(false);
+        resetForms();
+      }
+      if (showCreateForm) {
+        setShowCreateForm(false);
+        resetForms();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [showSaveSceneModal, showLoadSceneModal, showTemplateModal, showCloneForm, showCreateForm]);
+
   // --- Generation & Transcription ---
   const handleGenerate = () => {
     if (mode === 'single') {
@@ -239,26 +289,32 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
     if (mode === 'single') {
       if (!text.trim()) return;
       const selected = personas.find(p => p.id === selectedPersonaId) || personas[0];
-      setBatchQueue([...batchQueue, {
-        id: Date.now().toString(),
-        type: 'single',
-        text,
-        persona: selected,
-        emotion: activeEmotion,
-        tempo: activeTempo
-      }]);
+      setBatchQueue(prev => [
+        ...prev,
+        {
+          id: Date.now().toString(),
+          type: 'single',
+          text,
+          persona: selected,
+          emotion: activeEmotion,
+          tempo: activeTempo
+        }
+      ]);
     } else if (mode === 'dialogue') {
       const validTurns = dialogueTurns.filter(t => t.text.trim());
       if (validTurns.length === 0) return;
       const p1 = personas.find(p => p.id === char1Id) || personas[0];
       const p2 = personas.find(p => p.id === char2Id) || personas[1] || personas[0];
-      setBatchQueue([...batchQueue, {
-        id: Date.now().toString(),
-        type: 'dialogue',
-        turns: validTurns,
-        persona1: p1,
-        persona2: p2
-      }]);
+      setBatchQueue(prev => [
+        ...prev,
+        {
+          id: Date.now().toString(),
+          type: 'dialogue',
+          turns: validTurns,
+          persona1: p1,
+          persona2: p2
+        }
+      ]);
     }
   };
 
@@ -269,13 +325,13 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   };
 
   const removeFromBatch = (id: string) => {
-    setBatchQueue(batchQueue.filter(item => item.id !== id));
+    setBatchQueue(prev => prev.filter(item => item.id !== id));
   };
 
   const handleTranscribeClick = async () => {
     const fileToTranscribe = transcribeInputMode === 'upload' ? selectedFile : recordedFile;
     if (!fileToTranscribe || !onTranscribe) return;
-    
+
     setIsTranscribing(true);
     setTranscribeError('');
     try {
@@ -286,14 +342,15 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
         speakerDiarization: transcribeDiarization,
       });
       setTranscription(result);
-    } catch (err: any) {
-      setTranscribeError(err.message || 'Failed to transcribe the media file.');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to transcribe the media file.';
+      setTranscribeError(msg);
     } finally {
       setIsTranscribing(false);
     }
   };
 
-  // --- Transcribe Recording Handlers with Real-Time Timer ---
+  // --- Transcribe Recording Handlers ---
   const startTranscribeRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -321,11 +378,11 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
 
       mediaRecorder.start();
       setTranscribeRecordState('recording');
-      setTranscription(''); 
+      setTranscription('');
       setTranscribeError('');
     } catch (err) {
-      console.error("Error accessing microphone:", err);
-      setTranscribeError("Microphone access is required to record audio.");
+      console.error('Error accessing microphone:', err);
+      setTranscribeError('Microphone access is required to record audio.');
     }
   };
 
@@ -379,7 +436,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `speechos-transcript-${Date.now()}.${format}`;
+    a.download = `transcript-${Date.now()}.${format}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -411,7 +468,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
         turnSpeaker = 2;
         cleanText = speaker2Match[1].trim();
       } else {
-        turnSpeaker = (i % 2 === 0 ? 1 : 2);
+        turnSpeaker = i % 2 === 0 ? 1 : 2;
         cleanText = cleanText.replace(/^\[\d{1,2}:\d{2}(?::\d{2})?\]\s*/, '');
       }
 
@@ -437,43 +494,84 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const addDialogueTurn = () => {
     const lastSpeaker = dialogueTurns.length > 0 ? dialogueTurns[dialogueTurns.length - 1].speaker : 2;
     const newSpeaker = lastSpeaker === 1 ? 2 : 1;
-    setDialogueTurns([...dialogueTurns, { id: Date.now().toString(), speaker: newSpeaker, text: '', emotion: 'Neutral', tempo: 'Normal' }]);
+    setDialogueTurns(prev => [
+      ...prev,
+      { id: Date.now().toString(), speaker: newSpeaker, text: '', emotion: 'Neutral', tempo: 'Normal' }
+    ]);
   };
 
   const removeDialogueTurn = (id: string) => {
-    setDialogueTurns(dialogueTurns.filter(t => t.id !== id));
+    setDialogueTurns(prev => prev.filter(t => t.id !== id));
   };
 
   const updateTurnText = (id: string, newText: string) => {
-    setDialogueTurns(dialogueTurns.map(t => t.id === id ? { ...t, text: newText } : t));
+    setDialogueTurns(prev => prev.map(t => (t.id === id ? { ...t, text: newText } : t)));
   };
-  
+
   const updateTurnEmotion = (id: string, newEmotion: string) => {
-    setDialogueTurns(dialogueTurns.map(t => t.id === id ? { ...t, emotion: newEmotion } : t));
+    setDialogueTurns(prev => prev.map(t => (t.id === id ? { ...t, emotion: newEmotion } : t)));
   };
 
   const updateTurnTempo = (id: string, newTempo: string) => {
-    setDialogueTurns(dialogueTurns.map(t => t.id === id ? { ...t, tempo: newTempo } : t));
+    setDialogueTurns(prev => prev.map(t => (t.id === id ? { ...t, tempo: newTempo } : t)));
   };
 
   const swapTurnSpeaker = (id: string) => {
-    setDialogueTurns(dialogueTurns.map(t => t.id === id ? { ...t, speaker: t.speaker === 1 ? 2 : 1 } : t));
+    setDialogueTurns(prev => prev.map(t => (t.id === id ? { ...t, speaker: t.speaker === 1 ? 2 : 1 } : t)));
   };
 
-  // Sound FX insertion helpers
+  const swapDialogueVoices = () => {
+    setChar1Id(char2Id);
+    setChar2Id(char1Id);
+    setSwapRotationCount(c => c + 1);
+  };
+
+  // Cursor-aware sound cue insertion
   const insertSoundFx = (tag: string) => {
-    setText(prev => (prev.trim() ? `${prev.trim()} ${tag} ` : `${tag} `));
+    const textarea = singleTextareaRef.current;
+    if (!textarea) {
+      setText(prev => (prev.trim() ? `${prev.trim()} ${tag} ` : `${tag} `));
+      return;
+    }
+    const start = textarea.selectionStart ?? text.length;
+    const end = textarea.selectionEnd ?? text.length;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const needsLeadingSpace = before.length > 0 && !before.endsWith(' ') && !before.endsWith('\n');
+    const insertion = `${needsLeadingSpace ? ' ' : ''}${tag} `;
+    const nextValue = `${before}${insertion}${after}`;
+    setText(nextValue);
+    requestAnimationFrame(() => {
+      textarea.focus();
+      const cursor = before.length + insertion.length;
+      textarea.setSelectionRange(cursor, cursor);
+    });
   };
 
   const insertTurnSoundFx = (turnId: string, tag: string) => {
-    setDialogueTurns(prev => prev.map(turn => {
-      if (turn.id !== turnId) return turn;
-      const trimmed = turn.text.trim();
-      return {
-        ...turn,
-        text: trimmed ? `${trimmed} ${tag} ` : `${tag} `
-      };
-    }));
+    const textarea = turnTextareaRefs.current[turnId];
+    setDialogueTurns(prev =>
+      prev.map(turn => {
+        if (turn.id !== turnId) return turn;
+        if (!textarea) {
+          const trimmed = turn.text.trim();
+          return { ...turn, text: trimmed ? `${trimmed} ${tag} ` : `${tag} ` };
+        }
+        const start = textarea.selectionStart ?? turn.text.length;
+        const end = textarea.selectionEnd ?? turn.text.length;
+        const before = turn.text.slice(0, start);
+        const after = turn.text.slice(end);
+        const needsLeadingSpace = before.length > 0 && !before.endsWith(' ') && !before.endsWith('\n');
+        const insertion = `${needsLeadingSpace ? ' ' : ''}${tag} `;
+        const nextText = `${before}${insertion}${after}`;
+        requestAnimationFrame(() => {
+          textarea.focus();
+          const cursor = before.length + insertion.length;
+          textarea.setSelectionRange(cursor, cursor);
+        });
+        return { ...turn, text: nextText };
+      })
+    );
   };
 
   const applyDialogueTemplate = (template: DialogueTemplate) => {
@@ -482,13 +580,15 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
 
     setChar1Id(char1.id);
     setChar2Id(char2.id);
-    setDialogueTurns(template.turns.map((t, idx) => ({
-      id: `${Date.now()}-${idx}`,
-      speaker: t.speaker,
-      text: t.text,
-      emotion: t.emotion,
-      tempo: t.tempo
-    })));
+    setDialogueTurns(
+      template.turns.map((t, idx) => ({
+        id: `${Date.now()}-${idx}`,
+        speaker: t.speaker,
+        text: t.text,
+        emotion: t.emotion,
+        tempo: t.tempo
+      }))
+    );
     setShowTemplateModal(false);
   };
 
@@ -496,7 +596,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const handleSaveScene = (e: React.FormEvent) => {
     e.preventDefault();
     if (!saveSceneName.trim()) return;
-    
+
     const newScene: SavedScene = {
       id: `scene-${Date.now()}`,
       name: saveSceneName.trim(),
@@ -506,7 +606,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
       turns: [...dialogueTurns]
     };
 
-    setSavedScenes([newScene, ...savedScenes]);
+    setSavedScenes(prev => [newScene, ...prev]);
     setShowSaveSceneModal(false);
     setSaveSceneName('');
   };
@@ -514,16 +614,16 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
   const handleLoadScene = (scene: SavedScene) => {
     const p1Exists = personas.some(p => p.id === scene.char1Id);
     const p2Exists = personas.some(p => p.id === scene.char2Id);
-    
+
     setChar1Id(p1Exists ? scene.char1Id : personas[0].id);
-    setChar2Id(p2Exists ? scene.char2Id : (personas[1]?.id || personas[0].id));
+    setChar2Id(p2Exists ? scene.char2Id : personas[1]?.id || personas[0].id);
     setDialogueTurns([...scene.turns]);
     setShowLoadSceneModal(false);
   };
 
   const handleDeleteScene = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    setSavedScenes(savedScenes.filter(s => s.id !== id));
+    setSavedScenes(prev => prev.filter(s => s.id !== id));
   };
 
   // --- Persona Edit/Create Handlers ---
@@ -558,25 +658,28 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
     const updatedPersona: VoicePersona = {
       id: editingPersonaId || `custom-${Date.now()}`,
       name: newPersonaName.trim(),
-      description: personaEmotion !== 'Neutral' 
-        ? personaEmotion 
-        : (editingPersonaId ? (personas.find(p => p.id === editingPersonaId)?.description || 'Custom Persona') : 'Custom Persona'),
+      description:
+        personaEmotion !== 'Neutral'
+          ? personaEmotion
+          : editingPersonaId
+            ? personas.find(p => p.id === editingPersonaId)?.description || 'Custom voice'
+            : 'Custom voice',
       baseVoice: newPersonaBase,
       stylePrompt: finalStylePrompt,
       emotion: personaEmotion,
       tempo: personaSpeed,
       extraPrompt: personaExtra,
-      isCustom: true, 
-      isCloned: editingPersonaId ? personas.find(p=>p.id===editingPersonaId)?.isCloned : false
+      isCustom: true,
+      isCloned: editingPersonaId ? personas.find(p => p.id === editingPersonaId)?.isCloned : false
     };
-    
+
     if (editingPersonaId) {
-      setPersonas(personas.map(p => p.id === editingPersonaId ? updatedPersona : p));
+      setPersonas(prev => prev.map(p => (p.id === editingPersonaId ? updatedPersona : p)));
     } else {
-      setPersonas([...personas, updatedPersona]);
+      setPersonas(prev => [...prev, updatedPersona]);
       setSelectedPersonaId(updatedPersona.id);
     }
-    
+
     setShowCreateForm(false);
     resetForms();
   };
@@ -627,8 +730,8 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
       mediaRecorder.start();
       setCloneState('recording');
     } catch (err) {
-      console.error("Error accessing microphone:", err);
-      setCloneError("Microphone access is required to clone your voice.");
+      console.error('Error accessing microphone:', err);
+      setCloneError('Microphone access is required to record a voice sample.');
     }
   };
 
@@ -647,9 +750,9 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
       const newClonedPersona: VoicePersona = {
         id: `cloned-${Date.now()}`,
         name: cloneName.trim(),
-        description: 'My Cloned Voice',
-        baseVoice: VoiceName.Kore, 
-        stylePrompt: "speak exactly in a natural, conversational human tone based on the user",
+        description: 'Cloned voice',
+        baseVoice: VoiceName.Kore,
+        stylePrompt: 'speak in a natural, conversational human tone based on the reference sample',
         emotion: 'Neutral',
         tempo: 'Normal',
         extraPrompt: '',
@@ -661,1118 +764,1729 @@ const ControlPanel: React.FC<ControlPanelProps> = ({ onGenerateSingle, onGenerat
       setSelectedPersonaId(newClonedPersona.id);
       setShowCloneForm(false);
       resetForms();
-    }, 2500);
+    }, 1800);
   };
 
   const activeChar1 = personas.find(p => p.id === char1Id) || personas[0];
   const activeChar2 = personas.find(p => p.id === char2Id) || personas[1] || personas[0];
-
   const activeFileForTranscription = transcribeInputMode === 'upload' ? selectedFile : recordedFile;
 
+  const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const estSeconds = Math.max(0, Math.round(wordCount / 2.5));
+
   return (
-    <div className="bg-[#101114]/90 border border-white/[0.08] rounded-2xl p-5 md:p-7 shadow-[0_24px_80px_rgba(0,0,0,0.3)] backdrop-blur-xl relative">
-      
-      {/* Mode Toggle */}
-      <div className="flex p-1 bg-[#090a0c] border border-white/[0.08] rounded-xl w-full max-w-2xl mb-8 mx-auto shadow-inner">
-        <button
-          onClick={() => setMode('single')}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 ${
-            mode === 'single' ? 'bg-[#5b9cff] text-[#090a0c] shadow-[0_8px_24px_rgba(91,156,255,0.2)]' : 'text-[#9b9da5] hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          <User className="w-4 h-4" />
-          <span className="hidden md:inline">Single Speaker</span>
-        </button>
-        <button
-          onClick={() => setMode('dialogue')}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 ${
-            mode === 'dialogue' ? 'bg-[#5b9cff] text-[#090a0c] shadow-[0_8px_24px_rgba(91,156,255,0.2)]' : 'text-[#9b9da5] hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          <MessageSquare className="w-4 h-4" />
-          <span className="hidden md:inline">Agent Scene</span>
-        </button>
-        <button
-          onClick={() => setMode('transcribe')}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 ${
-            mode === 'transcribe' ? 'bg-[#5b9cff] text-[#090a0c] shadow-[0_8px_24px_rgba(91,156,255,0.2)]' : 'text-[#9b9da5] hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          <FileText className="w-4 h-4" />
-          <span className="hidden md:inline">Transcribe</span>
-        </button>
-        <button
-          onClick={() => setMode('batch')}
-          className={`flex-1 flex items-center justify-center gap-2 py-2.5 px-3 sm:px-4 rounded-full text-xs sm:text-sm font-semibold transition-all duration-200 ${
-            mode === 'batch' ? 'bg-[#5b9cff] text-[#090a0c] shadow-[0_8px_24px_rgba(91,156,255,0.2)]' : 'text-[#9b9da5] hover:text-white hover:bg-white/[0.06]'
-          }`}
-        >
-          <ListOrdered className="w-4 h-4" />
-          <span className="hidden md:inline">Batch Queue</span>
-          {batchQueue.length > 0 && (
-             <span className={`ml-1 flex items-center justify-center min-w-[18px] h-[18px] text-[10px] font-bold rounded-full ${mode === 'batch' ? 'bg-[#121317] text-[#E6EAF0]' : 'bg-[#3186FF] text-white'}`}>
-               {batchQueue.length}
-             </span>
-          )}
-        </button>
+    <div className="studio-panel rounded-2xl p-5 sm:p-6">
+      {/* Segmented Mode Navigation */}
+      <div
+        role="tablist"
+        aria-label="Workspace mode"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] mb-6"
+      >
+        {(
+          [
+            { id: 'single', label: 'Single Voice', icon: User },
+            { id: 'dialogue', label: 'Dialogue', icon: MessageSquare },
+            { id: 'transcribe', label: 'Transcribe', icon: FileText },
+            { id: 'batch', label: 'Batch Queue', icon: ListOrdered },
+          ] as const
+        ).map((tab) => {
+          const isActive = mode === tab.id;
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setMode(tab.id)}
+              className={`relative flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-colors ${
+                isActive
+                  ? 'text-[var(--accent-contrast)]'
+                  : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="workspace-mode-pill"
+                  transition={SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-lg bg-[var(--accent)] shadow-sm"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{tab.label}</span>
+                {tab.id === 'batch' && batchQueue.length > 0 && (
+                  <span
+                    className={`ml-0.5 text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded ${
+                      isActive
+                        ? 'bg-white/20 text-white'
+                        : 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    }`}
+                  >
+                    {batchQueue.length}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* --- SINGLE SPEAKER MODE --- */}
+      <AnimatePresence mode="wait">
+      {/* --- SINGLE VOICE MODE --- */}
       {mode === 'single' && (
-        <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-          <div className="mb-8">
-            <div className="flex justify-between items-center mb-4">
-              <label className="text-sm font-semibold text-[#E6EAF0] flex items-center gap-2 uppercase tracking-widest">
-                <Volume2 className="w-4 h-4 text-indigo-400" />
-                Select Persona
-              </label>
-            </div>
-            
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-6">
-              {personas.map((persona) => (
-                <button
-                  key={persona.id}
-                  onClick={() => setSelectedPersonaId(persona.id)}
-                  className={`relative flex flex-col items-center p-4 rounded-[1.5rem] border transition-all duration-200 group ${
-                    selectedPersonaId === persona.id
-                      ? 'bg-[rgba(49,134,255,0.1)] border-[#3186FF] shadow-[0_0_20px_rgba(49,134,255,0.15)]'
-                      : 'bg-[#212226] border-[rgba(230,234,240,0.06)] hover:bg-[#2F3034] hover:border-[rgba(230,234,240,0.12)]'
-                  }`}
+        <motion.div
+          key="panel-single"
+          variants={PANEL_TAB_VARIANTS}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          className="space-y-6"
+        >
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-[var(--accent)]" />
+                <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Voice Selection
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => setShowCloneForm(true)}
+                  className="studio-btn-secondary h-8 px-3 text-xs whitespace-nowrap"
                 >
-                  <div className="absolute top-1.5 right-1.5 flex gap-1 opacity-0 group-hover:opacity-100 transition-all z-10">
-                    <div 
-                      onClick={(e) => openEditForm(e, persona)}
-                      className="p-1.5 bg-[#121317]/80 text-[#B7BFD9] rounded-full hover:bg-[#3186FF] hover:text-white transition-colors backdrop-blur-sm"
-                    >
-                      <Edit2 className="w-3.5 h-3.5" />
-                    </div>
-                    {persona.isCustom && (
-                    <div 
-                      onClick={(e) => handleDeletePersona(e, persona.id)}
-                      className="p-1.5 bg-[#121317]/80 text-[#FC413D] rounded-full hover:bg-[#FC413D] hover:text-white transition-colors backdrop-blur-sm"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </div>
-                    )}
-                  </div>
-
-                  <div className={`w-10 h-10 rounded-full mb-3 flex items-center justify-center text-sm font-bold relative ${
-                    selectedPersonaId === persona.id ? 'bg-[#3186FF] text-white' : 'bg-[#2F3034] text-[#B7BFD9]'
-                  } ${persona.isCloned ? 'ring-2 ring-emerald-500/50 ring-offset-2 ring-offset-[#18191D]' : persona.isCustom ? 'ring-2 ring-amber-500/50 ring-offset-2 ring-offset-[#18191D]' : ''}`}>
-                    {persona.isCloned ? <Mic className="w-4 h-4" /> : persona.name[0]}
-                  </div>
-                  <span className={`text-sm font-semibold truncate w-full text-center ${selectedPersonaId === persona.id ? 'text-white' : 'text-[#E6EAF0]'}`}>
-                    {persona.name}
-                  </span>
-                  <span className="text-[10px] text-[#B7BFD9]/70 mt-1 truncate w-full text-center tracking-wide">
-                    {persona.isCloned ? 'Cloned' : persona.isCustom ? 'Custom' : persona.description}
-                  </span>
-                </button>
-              ))}
-
-              <button
-                onClick={() => setShowCloneForm(true)}
-                className="relative flex flex-col items-center justify-center p-4 rounded-[1.5rem] border border-dashed border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/10 transition-all duration-200 group"
-              >
-                <div className="w-10 h-10 rounded-full mb-3 flex items-center justify-center bg-emerald-500/20 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white transition-colors">
-                  <Mic className="w-5 h-5" />
-                </div>
-                <span className="text-sm font-semibold text-emerald-400/80 group-hover:text-emerald-400">Clone</span>
-              </button>
-
-              <button
-                onClick={openCreateForm}
-                className="relative flex flex-col items-center justify-center p-4 rounded-[1.5rem] border border-dashed border-[rgba(230,234,240,0.2)] bg-[#212226]/50 hover:bg-[#2F3034] hover:border-[#3186FF]/50 transition-all duration-200 group"
-              >
-                <div className="w-10 h-10 rounded-full mb-3 flex items-center justify-center bg-[#2F3034] text-[#B7BFD9] group-hover:bg-[#3186FF] group-hover:text-white transition-colors">
-                  <Plus className="w-5 h-5" />
-                </div>
-                <span className="text-sm font-semibold text-[#B7BFD9] group-hover:text-[#3186FF]">New</span>
-              </button>
-            </div>
-
-            {/* Quick Action Modifiers */}
-            <div className="grid grid-cols-2 gap-4 mb-6">
-              <div className="bg-[#212226] border border-[rgba(230,234,240,0.06)] p-4 rounded-2xl">
-                 <label className="block text-[10px] font-bold uppercase tracking-widest text-[#B7BFD9] mb-2">Temporary Emotion Overlay</label>
-                 <select 
-                   value={activeEmotion} 
-                   onChange={(e) => setActiveEmotion(e.target.value)} 
-                   className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-xl p-3 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none cursor-pointer appearance-none"
-                 >
-                   {EMOTION_OPTIONS.map(opt => (
-                     <option key={opt.value} value={opt.value}>{opt.label}</option>
-                   ))}
-                 </select>
-              </div>
-              <div className="bg-[#212226] border border-[rgba(230,234,240,0.06)] p-4 rounded-2xl">
-                 <label className="block text-[10px] font-bold uppercase tracking-widest text-[#B7BFD9] mb-2">Temporary Tempo Overlay</label>
-                 <select 
-                   value={activeTempo} 
-                   onChange={(e) => setActiveTempo(e.target.value)} 
-                   className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-xl p-3 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none cursor-pointer appearance-none"
-                 >
-                   {TEMPO_OPTIONS.map(opt => (
-                     <option key={opt.value} value={opt.value}>{opt.label}</option>
-                   ))}
-                 </select>
+                  <Mic className="w-3.5 h-3.5 text-[var(--emerald)]" />
+                  <span>Clone Voice</span>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileHover={{ y: -1 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={openCreateForm}
+                  className="studio-btn-secondary h-8 px-3 text-xs whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  <span>New Voice</span>
+                </motion.button>
               </div>
             </div>
+
+            <motion.div
+              variants={CARD_GRID_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+            >
+              {personas.map((persona) => {
+                const isSelected = selectedPersonaId === persona.id;
+                return (
+                  <motion.div key={persona.id} variants={CARD_ITEM_VARIANTS}>
+                    <TiltCard
+                      role="button"
+                      tabIndex={0}
+                      maxTilt={10}
+                      scaleOnHover={1.03}
+                      glareOpacity={0.22}
+                      active={isSelected}
+                      onClick={() => setSelectedPersonaId(persona.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedPersonaId(persona.id);
+                        }
+                      }}
+                      className={`group h-full flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                        isSelected
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)]'
+                          : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]'
+                      }`}
+                    >
+                      {isSelected && (
+                        <motion.div
+                          layoutId="persona-active-outline"
+                          transition={SPRING_SNAPPY}
+                          aria-hidden="true"
+                          style={{ transform: 'translateZ(2px)' }}
+                          className="pointer-events-none absolute inset-0 rounded-xl border-2 border-[var(--accent)]"
+                        />
+                      )}
+
+                      <div
+                        className={`depth-layer-md w-9 h-9 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-sm'
+                            : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {persona.isCloned ? <Mic className="w-4 h-4" /> : persona.name[0]}
+                      </div>
+
+                      <div className="depth-layer-sm min-w-0 flex-1 pr-6">
+                        <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                          {persona.name}
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)] truncate">
+                          {persona.isCloned ? 'Cloned' : persona.isCustom ? 'Custom' : persona.description}
+                        </div>
+                      </div>
+
+                      <div className="depth-layer-lg absolute top-2 right-2 flex items-center gap-0.5 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity z-20">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${persona.name}`}
+                          onClick={(e) => openEditForm(e, persona)}
+                          className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)]"
+                        >
+                          <Edit2 className="w-3 h-3" />
+                        </button>
+                        {persona.isCustom && (
+                          <button
+                            type="button"
+                            aria-label={`Delete ${persona.name}`}
+                            onClick={(e) => handleDeletePersona(e, persona.id)}
+                            className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </TiltCard>
+                  </motion.div>
+                );
+              })}
+            </motion.div>
           </div>
 
-          <div className="mb-8">
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <label className="text-sm font-semibold text-[#E6EAF0] flex items-center gap-2 uppercase tracking-widest">
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                Agent Prompt
+          {/* Tone & Speaking Pace */}
+          <motion.div
+            variants={SCROLL_SECTION_VARIANTS}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.12 }}
+            className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-[var(--border-subtle)]"
+          >
+            <div>
+              <label
+                htmlFor="single-emotion-select"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              >
+                Tone / Emotion
+              </label>
+              <div className="relative">
+                <select
+                  id="single-emotion-select"
+                  value={activeEmotion}
+                  onChange={(e) => setActiveEmotion(e.target.value)}
+                  className="studio-input w-full rounded-lg py-2.5 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                >
+                  {EMOTION_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="single-tempo-select"
+                className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              >
+                Speaking Pace
+              </label>
+              <div className="relative">
+                <select
+                  id="single-tempo-select"
+                  value={activeTempo}
+                  onChange={(e) => setActiveTempo(e.target.value)}
+                  className="studio-input w-full rounded-lg py-2.5 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                >
+                  {TEMPO_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Script Input */}
+          <motion.div
+            variants={SCROLL_SECTION_VARIANTS}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.12 }}
+            className="pt-4 border-t border-[var(--border-subtle)]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+              <label
+                htmlFor="single-script-input"
+                className="font-display text-sm font-semibold text-[var(--text-primary)]"
+              >
+                Script
               </label>
 
-              {/* Sound FX & Stage Directions */}
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[10px] text-[#707580] uppercase tracking-wider font-semibold mr-1">Insert FX:</span>
+                <span className="text-xs text-[var(--text-muted)] mr-1">Insert cue:</span>
                 {SOUND_FX_PILLS.map(pill => (
-                  <button
+                  <motion.button
                     key={pill.tag}
                     type="button"
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.94 }}
                     onClick={() => insertSoundFx(pill.tag)}
-                    className="px-2.5 py-1 rounded-full text-xs font-mono bg-white/[0.04] hover:bg-white/[0.1] text-[#B7BFD9] hover:text-white border border-white/[0.08] transition-all"
-                    title={`Insert ${pill.tag} tag`}
+                    className="px-2 py-1 rounded-md text-xs font-mono bg-[var(--bg-elevated)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors whitespace-nowrap"
+                    title={`Insert ${pill.tag} at cursor`}
                   >
                     {pill.label}
-                  </button>
+                  </motion.button>
                 ))}
               </div>
             </div>
 
             <textarea
+              id="single-script-input"
+              ref={singleTextareaRef}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              className="w-full h-36 bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-[1.5rem] p-5 text-white placeholder-[#B7BFD9]/50 focus:outline-none focus:ring-2 focus:ring-[#3186FF]/50 focus:border-[#3186FF]/50 resize-none font-light leading-relaxed transition-all text-base"
-              placeholder="Enter context for the agent to synthesize..."
+              className="studio-input w-full h-36 rounded-xl p-4 text-sm sm:text-base leading-relaxed resize-y"
+              placeholder="Write or paste the text you want to synthesize..."
             />
-          </div>
-        </div>
+
+            <div className="flex items-center justify-between mt-2 text-xs text-[var(--text-muted)] tabular-nums">
+              <div className="flex items-center gap-2">
+                <span>{wordCount} words</span>
+                <span aria-hidden="true">·</span>
+                <span>{text.length} chars</span>
+                <span aria-hidden="true">·</span>
+                <span>~{estSeconds}s est.</span>
+              </div>
+              {text.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setText('')}
+                  className="text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+                >
+                  Clear text
+                </button>
+              )}
+            </div>
+          </motion.div>
+        </motion.div>
       )}
 
       {/* --- DIALOGUE MODE --- */}
       {mode === 'dialogue' && (
-        <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-          
-          <div className="flex justify-between items-center mb-6 px-1">
-             <label className="text-sm font-semibold text-[#E6EAF0] flex items-center gap-2 uppercase tracking-widest">
-               <MessageSquare className="w-4 h-4 text-[#3186FF]" />
-               Mission Control
-             </label>
-             <div className="flex items-center gap-2">
-                <button 
-                  onClick={() => setShowTemplateModal(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-indigo-300 hover:text-white bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/20 transition-all shadow-sm"
-                >
-                  <Wand2 className="w-3.5 h-3.5 text-indigo-400" />
-                  Presets
-                </button>
-                <button 
-                  onClick={() => setShowLoadSceneModal(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#B7BFD9] hover:text-white bg-[rgba(230,234,240,0.03)] hover:bg-[rgba(230,234,240,0.08)] transition-all"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Load
-                </button>
-                <button 
-                  onClick={() => setShowSaveSceneModal(true)}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#121317] hover:bg-white bg-[#E6EAF0] transition-all shadow-sm"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  Save
-                </button>
-             </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4 relative">
-            {/* Character 1 Select */}
-            <div className="bg-[#212226] border border-[rgba(230,234,240,0.06)] p-5 rounded-[1.5rem] flex flex-col gap-3 relative overflow-hidden">
-               <div className="absolute top-0 left-0 w-1 h-full bg-indigo-500"></div>
-               <label className="text-[10px] font-bold text-[#B7BFD9] uppercase tracking-widest flex justify-between items-center">
-                 <span>Agent Alpha</span>
-                 {activeChar1.isCloned ? (
-                   <span className="flex items-center gap-1 text-emerald-400 font-semibold"><Mic className="w-3 h-3" /> Cloned</span>
-                 ) : (
-                   <span className="text-[9px] text-[#707580] font-normal">{activeChar1.description}</span>
-                 )}
-               </label>
-               <select
-                 value={char1Id}
-                 onChange={(e) => setChar1Id(e.target.value)}
-                 className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] text-sm font-medium text-white rounded-xl p-3 focus:ring-2 focus:ring-indigo-500 outline-none appearance-none cursor-pointer"
-               >
-                 {personas.map(p => (
-                   <option key={p.id} value={p.id}>{p.name} ({p.baseVoice})</option>
-                 ))}
-               </select>
+        <motion.div
+          key="panel-dialogue"
+          variants={PANEL_TAB_VARIANTS}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          className="space-y-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Two-Speaker Dialogue
+              </h2>
             </div>
-            
-            {/* Character 2 Select */}
-            <div className="bg-[#212226] border border-[rgba(230,234,240,0.06)] p-5 rounded-[1.5rem] flex flex-col gap-3 relative overflow-hidden">
-               <div className="absolute top-0 left-0 w-1 h-full bg-cyan-400"></div>
-               <label className="text-[10px] font-bold text-[#B7BFD9] uppercase tracking-widest flex justify-between items-center">
-                 <span>Agent Beta</span>
-                 {activeChar2.isCloned ? (
-                   <span className="flex items-center gap-1 text-emerald-400 font-semibold"><Mic className="w-3 h-3" /> Cloned</span>
-                 ) : (
-                   <span className="text-[9px] text-[#707580] font-normal">{activeChar2.description}</span>
-                 )}
-               </label>
-               <select
-                 value={char2Id}
-                 onChange={(e) => setChar2Id(e.target.value)}
-                 className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] text-sm font-medium text-white rounded-xl p-3 focus:ring-2 focus:ring-cyan-400 outline-none appearance-none cursor-pointer"
-               >
-                 {personas.map(p => (
-                   <option key={p.id} value={p.id}>{p.name} ({p.baseVoice})</option>
-                 ))}
-               </select>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setShowTemplateModal(true)}
+                className="studio-btn-secondary h-8 px-3 text-xs whitespace-nowrap"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <span>Templates</span>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setShowLoadSceneModal(true)}
+                className="studio-btn-secondary h-8 px-3 text-xs whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Load</span>
+              </motion.button>
+              <motion.button
+                type="button"
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setShowSaveSceneModal(true)}
+                className="studio-btn-secondary h-8 px-3 text-xs whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Save</span>
+              </motion.button>
             </div>
           </div>
-          
-          <div className="flex justify-end gap-2 mb-6 px-1">
-             <button onClick={() => setShowCloneForm(true)} className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 transition-colors">
-               <Mic className="w-3.5 h-3.5" /> Clone Voice
-             </button>
-             <button onClick={openCreateForm} className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold text-[#3186FF] bg-[#3186FF]/10 hover:bg-[#3186FF]/20 border border-[#3186FF]/20 transition-colors">
-               <Plus className="w-3.5 h-3.5" /> New Persona
-             </button>
+
+          {/* Speaker Casting 3D Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-3 items-end">
+            <TiltCard
+              maxTilt={5}
+              scaleOnHover={1.012}
+              glareOpacity={0.14}
+              className="studio-surface rounded-xl p-3.5"
+            >
+              <div className="depth-layer-sm flex items-center justify-between mb-2">
+                <label
+                  htmlFor="dialogue-speaker-1"
+                  className="text-xs font-semibold text-[var(--accent)]"
+                >
+                  Speaker 1
+                </label>
+                <span className="text-xs text-[var(--text-muted)] truncate max-w-[140px]">
+                  {activeChar1.isCloned ? 'Cloned' : activeChar1.description}
+                </span>
+              </div>
+              <div className="relative depth-layer-sm">
+                <select
+                  id="dialogue-speaker-1"
+                  value={char1Id}
+                  onChange={(e) => setChar1Id(e.target.value)}
+                  className="studio-input w-full rounded-lg py-2 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                >
+                  {personas.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.baseVoice})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </TiltCard>
+
+            <motion.button
+              type="button"
+              onClick={swapDialogueVoices}
+              whileHover={{ scale: 1.06 }}
+              whileTap={{ scale: 0.92 }}
+              title="Swap Speaker 1 and Speaker 2 voices"
+              aria-label="Swap Speaker 1 and Speaker 2 voices"
+              className="studio-btn-secondary h-10 w-10 mx-auto sm:mb-2 shrink-0"
+            >
+              <motion.span
+                animate={{ rotate: swapRotationCount * 180 }}
+                transition={SPRING_SNAPPY}
+                className="inline-flex"
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </motion.span>
+            </motion.button>
+
+            <TiltCard
+              maxTilt={5}
+              scaleOnHover={1.012}
+              glareOpacity={0.14}
+              className="studio-surface rounded-xl p-3.5"
+            >
+              <div className="depth-layer-sm flex items-center justify-between mb-2">
+                <label
+                  htmlFor="dialogue-speaker-2"
+                  className="text-xs font-semibold text-[var(--emerald)]"
+                >
+                  Speaker 2
+                </label>
+                <span className="text-xs text-[var(--text-muted)] truncate max-w-[140px]">
+                  {activeChar2.isCloned ? 'Cloned' : activeChar2.description}
+                </span>
+              </div>
+              <div className="relative depth-layer-sm">
+                <select
+                  id="dialogue-speaker-2"
+                  value={char2Id}
+                  onChange={(e) => setChar2Id(e.target.value)}
+                  className="studio-input w-full rounded-lg py-2 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                >
+                  {personas.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.baseVoice})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+              </div>
+            </TiltCard>
           </div>
 
-          <div className="bg-[#121317] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-5 mb-8 min-h-[300px] max-h-[500px] overflow-y-auto flex flex-col gap-5 shadow-inner">
-             {dialogueTurns.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center text-[#B7BFD9] text-sm font-medium">
-                  Initialize scene sequence...
-                </div>
-             ) : (
-                dialogueTurns.map((turn) => (
-                  <div key={turn.id} className={`flex w-full animate-in fade-in slide-in-from-bottom-2 ${turn.speaker === 1 ? 'justify-start' : 'justify-end'}`}>
-                    <div className={`w-[85%] sm:w-[75%] rounded-2xl p-4 shadow-md relative group ${
-                      turn.speaker === 1
-                        ? 'bg-[rgba(99,102,241,0.05)] border border-indigo-500/20 rounded-tl-sm'
-                        : 'bg-[rgba(34,211,238,0.05)] border border-cyan-400/20 rounded-tr-sm'
-                    }`}>
-                      <div className="flex justify-between items-center mb-3">
-                        <span className={`text-[10px] font-bold uppercase tracking-widest ${turn.speaker === 1 ? 'text-indigo-400' : 'text-cyan-400'}`}>
-                           {turn.speaker === 1 ? activeChar1.name : activeChar2.name}
-                        </span>
-                        <div className="flex gap-1">
-                           <button onClick={() => swapTurnSpeaker(turn.id)} className="text-[#B7BFD9] hover:text-white p-1.5 rounded-full hover:bg-[#2F3034] transition-colors" title="Swap Speaker">
-                              <ArrowLeftRight className="w-3.5 h-3.5" />
-                           </button>
-                           <button onClick={() => removeDialogueTurn(turn.id)} className="text-[#FC413D]/60 hover:text-[#FC413D] p-1.5 rounded-full hover:bg-[#FC413D]/10 transition-colors opacity-0 group-hover:opacity-100" title="Delete Turn">
-                              <X className="w-3.5 h-3.5" />
-                           </button>
+          {/* Script Turns */}
+          <div className="space-y-3 max-h-[460px] overflow-y-auto pr-1">
+            {dialogueTurns.length === 0 ? (
+              <div className="py-12 text-center border border-dashed border-[var(--border-subtle)] rounded-xl">
+                <p className="text-sm text-[var(--text-muted)] mb-3">No dialogue lines yet.</p>
+                <button
+                  type="button"
+                  onClick={addDialogueTurn}
+                  className="studio-btn-secondary h-9 px-4 text-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add First Line</span>
+                </button>
+              </div>
+            ) : (
+              <AnimatePresence initial={false}>
+                {dialogueTurns.map((turn, index) => {
+                  const isFirst = turn.speaker === 1;
+                  const speakerName = isFirst ? activeChar1.name : activeChar2.name;
+                  return (
+                    <motion.div
+                      key={turn.id}
+                      layout
+                      initial={{ opacity: 0, y: 12, scale: 0.985 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -8, scale: 0.97 }}
+                      transition={SPRING_GENTLE}
+                      className="studio-surface card-3d-shell rounded-xl p-4 space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-xs">
+                          <span className="font-mono tabular-nums text-[var(--text-muted)]">
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                          <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                          <span
+                            className={`font-semibold ${
+                              isFirst ? 'text-[var(--accent)]' : 'text-[var(--emerald)]'
+                            }`}
+                          >
+                            Speaker {turn.speaker}: {speakerName}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => swapTurnSpeaker(turn.id)}
+                            className="px-2 py-1 rounded text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] flex items-center gap-1 transition-colors"
+                            title="Switch speaker for this line"
+                          >
+                            <ArrowLeftRight className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Switch</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeDialogueTurn(turn.id)}
+                            className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors"
+                            title="Remove line"
+                            aria-label={`Remove line ${index + 1}`}
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
-                      
+
                       <textarea
+                        ref={(el) => {
+                          turnTextareaRefs.current[turn.id] = el;
+                        }}
                         value={turn.text}
                         onChange={(e) => updateTurnText(turn.id, e.target.value)}
-                        className="w-full bg-[#18191D]/50 text-base text-white p-4 rounded-xl border border-[rgba(230,234,240,0.06)] focus:outline-none focus:border-[#45474D] resize-none min-h-[80px] font-light"
-                        placeholder={`Input transmission for ${turn.speaker === 1 ? activeChar1.name : activeChar2.name}...`}
+                        className="studio-input w-full rounded-lg p-3 text-sm leading-relaxed resize-y min-h-[72px]"
+                        placeholder={`Line for ${speakerName}...`}
                       />
 
-                      {/* Turn FX quick pills */}
-                      <div className="flex flex-wrap items-center gap-1 mt-2">
-                        <span className="text-[9px] uppercase tracking-wider text-[#707580] font-semibold mr-1">FX:</span>
-                        {SOUND_FX_PILLS.map(pill => (
-                          <button
-                            key={pill.tag}
-                            type="button"
-                            onClick={() => insertTurnSoundFx(turn.id, pill.tag)}
-                            className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-white/[0.04] hover:bg-white/[0.1] text-[#B7BFD9] hover:text-white border border-white/[0.06] transition-all"
-                            title={`Insert ${pill.tag}`}
-                          >
-                            {pill.label}
-                          </button>
-                        ))}
-                      </div>
-                      
-                      <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-[rgba(230,234,240,0.06)] opacity-75 hover:opacity-100 transition-opacity">
-                        <select
-                          value={turn.emotion || 'Neutral'}
-                          onChange={(e) => updateTurnEmotion(turn.id, e.target.value)}
-                          className="bg-[#121317] border border-[rgba(230,234,240,0.1)] text-[11px] font-medium text-[#B7BFD9] rounded-full px-3 py-1.5 focus:ring-1 focus:ring-indigo-500 outline-none cursor-pointer appearance-none"
-                        >
-                          {EMOTION_OPTIONS.map(opt => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-1">
+                          {SOUND_FX_PILLS.map(pill => (
+                            <motion.button
+                              key={pill.tag}
+                              type="button"
+                              whileHover={{ y: -1 }}
+                              whileTap={{ scale: 0.94 }}
+                              onClick={() => insertTurnSoundFx(turn.id, pill.tag)}
+                              className="px-2 py-0.5 rounded text-[11px] font-mono bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-[var(--border-subtle)] transition-colors"
+                              title={`Insert ${pill.tag}`}
+                            >
+                              {pill.label}
+                            </motion.button>
                           ))}
-                        </select>
-                        <select
-                          value={turn.tempo || 'Normal'}
-                          onChange={(e) => updateTurnTempo(turn.id, e.target.value)}
-                          className="bg-[#121317] border border-[rgba(230,234,240,0.1)] text-[11px] font-medium text-[#B7BFD9] rounded-full px-3 py-1.5 focus:ring-1 focus:ring-cyan-400 outline-none cursor-pointer appearance-none"
-                        >
-                          {TEMPO_OPTIONS.map(opt => (
-                            <option key={opt.value} value={opt.value}>{opt.label}</option>
-                          ))}
-                        </select>
-                      </div>
+                        </div>
 
-                    </div>
-                  </div>
-                ))
-             )}
-             
-             <button
-               onClick={addDialogueTurn}
-               className="self-center mt-4 flex items-center gap-2 py-2.5 px-6 rounded-full border border-[rgba(230,234,240,0.1)] bg-[#212226] text-[#E6EAF0] hover:bg-[#2F3034] hover:text-white transition-all text-sm font-semibold shadow-lg active:scale-95"
-             >
-               <Plus className="w-4 h-4" /> Add Sequence
-             </button>
+                        <div className="flex items-center gap-2">
+                          <div className="relative">
+                            <select
+                              aria-label={`Tone for line ${index + 1}`}
+                              value={turn.emotion || 'Neutral'}
+                              onChange={(e) => updateTurnEmotion(turn.id, e.target.value)}
+                              className="studio-input rounded-lg py-1.5 pl-2.5 pr-7 text-xs appearance-none cursor-pointer"
+                            >
+                              {EMOTION_OPTIONS.map(opt => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                          </div>
+
+                          <div className="relative">
+                            <select
+                              aria-label={`Pace for line ${index + 1}`}
+                              value={turn.tempo || 'Normal'}
+                              onChange={(e) => updateTurnTempo(turn.id, e.target.value)}
+                              className="studio-input rounded-lg py-1.5 pl-2.5 pr-7 text-xs appearance-none cursor-pointer"
+                            >
+                              {TEMPO_OPTIONS.map(opt => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none absolute right-2 top-1/2 -translate-y-1/2" />
+                          </div>
+                        </div>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            )}
           </div>
-        </div>
+
+          <div className="flex justify-center">
+            <motion.button
+              type="button"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={addDialogueTurn}
+              className="studio-btn-secondary h-9 px-4 text-xs font-semibold"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Dialogue Line</span>
+            </motion.button>
+          </div>
+        </motion.div>
       )}
 
-      {/* --- TRANSCRIBE MODE (FULLY UPGRADED PRO WORKSPACE) --- */}
+      {/* --- TRANSCRIBE MODE --- */}
       {mode === 'transcribe' && (
-        <div className="animate-in fade-in slide-in-from-bottom-2 duration-300 space-y-6">
-          
-          {/* Header & Source Mode Switcher */}
-          <div className="flex items-center justify-between px-1">
-             <label className="text-sm font-semibold text-[#E6EAF0] flex items-center gap-2 uppercase tracking-widest">
-               <FileText className="w-4 h-4 text-emerald-400" />
-               Media Ingestion Engine
-             </label>
-             <div className="flex gap-1 bg-[#121317] p-1 rounded-full border border-white/[0.08]">
-                <button 
-                  onClick={() => setTranscribeInputMode('upload')} 
-                  className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all ${
-                    transcribeInputMode === 'upload' 
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow-sm' 
-                      : 'text-[#B7BFD9] hover:text-white'
-                  }`}
-                >
-                  <Upload className="w-3.5 h-3.5 inline mr-1.5" />
-                  Upload Media
-                </button>
-                <button 
-                  onClick={() => setTranscribeInputMode('record')} 
-                  className={`px-4 py-1.5 text-xs font-semibold rounded-full transition-all ${
-                    transcribeInputMode === 'record' 
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 shadow-sm' 
-                      : 'text-[#B7BFD9] hover:text-white'
-                  }`}
-                >
-                  <Mic className="w-3.5 h-3.5 inline mr-1.5" />
-                  Live Mic
-                </button>
-             </div>
+        <motion.div
+          key="panel-transcribe"
+          variants={PANEL_TAB_VARIANTS}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          className="space-y-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <FileText className="w-4 h-4 text-[var(--emerald)]" />
+              <h2 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Audio & Video Transcription
+              </h2>
+            </div>
+
+            <div className="inline-flex p-1 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)]">
+              {(
+                [
+                  { id: 'upload', label: 'Upload File', icon: Upload },
+                  { id: 'record', label: 'Record Mic', icon: Mic },
+                ] as const
+              ).map((src) => {
+                const isSrcActive = transcribeInputMode === src.id;
+                const SrcIcon = src.icon;
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    onClick={() => setTranscribeInputMode(src.id)}
+                    className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                      isSrcActive
+                        ? 'text-[var(--text-primary)]'
+                        : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {isSrcActive && (
+                      <motion.span
+                        layoutId="transcribe-source-pill"
+                        transition={SPRING_SNAPPY}
+                        className="absolute inset-0 rounded-md bg-[var(--bg-surface)] shadow-sm"
+                      />
+                    )}
+                    <span className="relative z-10 inline-flex items-center gap-1.5">
+                      <SrcIcon className="w-3.5 h-3.5" />
+                      <span>{src.label}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Media Input Area */}
-          <div className="bg-[#121317] border border-white/[0.08] rounded-[1.75rem] p-6 shadow-inner">
-            {transcribeInputMode === 'upload' ? (
-              <div className="space-y-4">
-                <div className="relative group border-2 border-dashed border-white/[0.12] hover:border-emerald-500/50 rounded-2xl p-8 transition-all bg-[#18191D]/40 hover:bg-[#18191D]/70 flex flex-col items-center justify-center text-center cursor-pointer min-h-[200px]">
-                  <input 
-                    type="file" 
-                    accept="audio/*,video/*" 
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                    onChange={(e) => {
-                      if (e.target.files && e.target.files.length > 0) {
-                        setSelectedFile(e.target.files[0]);
-                        setTranscription('');
-                        setTranscribeError('');
-                      }
-                    }}
-                  />
-                  <div className="p-4 bg-white/[0.04] group-hover:bg-emerald-500/10 rounded-2xl mb-4 group-hover:scale-105 transition-all shadow-inner border border-white/[0.06]">
-                     <Upload className="w-8 h-8 text-[#B7BFD9] group-hover:text-emerald-400 transition-colors" />
-                  </div>
-                  <h4 className="text-white font-medium mb-1.5 truncate max-w-full px-4 text-base">
-                    {selectedFile ? selectedFile.name : 'Drag & drop audio or video file here'}
-                  </h4>
-                  <p className="text-xs text-[#8f929b] font-light">
-                    {selectedFile 
-                      ? `${(selectedFile.size / 1024 / 1024).toFixed(2)} MB • Ready for processing` 
-                      : 'Accepts MP3, WAV, M4A, FLAC, MP4, WebM (Studio 24kHz ready)'}
-                  </p>
-                </div>
+          {transcribeInputMode === 'upload' ? (
+            <div className="space-y-3">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFile(true);
+                }}
+                onDragLeave={() => setIsDraggingFile(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFile(false);
+                  if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                    setSelectedFile(e.dataTransfer.files[0]);
+                    setTranscription('');
+                    setTranscribeError('');
+                  }
+                }}
+                className={`relative border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${
+                  isDraggingFile
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent)]'
+                }`}
+              >
+                <input
+                  type="file"
+                  accept="audio/*,video/*"
+                  aria-label="Upload audio or video file"
+                  className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                  onChange={(e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                      setSelectedFile(e.target.files[0]);
+                      setTranscription('');
+                      setTranscribeError('');
+                    }
+                  }}
+                />
+                <Upload className="w-7 h-7 mx-auto mb-3 text-[var(--text-muted)]" />
+                <p className="text-sm font-medium text-[var(--text-primary)] truncate max-w-md mx-auto">
+                  {selectedFile ? selectedFile.name : 'Drop an audio or video file here, or click to browse'}
+                </p>
+                <p className="text-xs text-[var(--text-muted)] mt-1 tabular-nums">
+                  {selectedFile
+                    ? `${(selectedFile.size / 1024 / 1024).toFixed(2)} MB · Ready to transcribe`
+                    : 'Supports MP3, WAV, M4A, FLAC, MP4, and WebM'}
+                </p>
+              </div>
 
-                {/* Inline Audio Preview Player */}
-                {previewAudioUrl && (
-                  <div className="bg-[#18191D] border border-white/[0.08] rounded-xl p-3.5 flex items-center justify-between gap-4 animate-in fade-in">
-                    <audio 
-                      ref={previewAudioRef} 
-                      src={previewAudioUrl} 
-                      onEnded={() => setPreviewIsPlaying(false)} 
-                      className="hidden" 
-                    />
-                    <div className="flex items-center gap-3 min-w-0">
+              {previewAudioUrl && (
+                <div className="studio-surface rounded-xl p-3 flex items-center justify-between gap-3">
+                  <audio
+                    ref={previewAudioRef}
+                    src={previewAudioUrl}
+                    onEnded={() => setPreviewIsPlaying(false)}
+                    className="hidden"
+                  />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={togglePreviewPlayback}
+                      className="studio-btn-primary w-9 h-9 shrink-0"
+                      aria-label={previewIsPlaying ? 'Pause preview' : 'Play preview'}
+                    >
+                      {previewIsPlaying ? (
+                        <Pause className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      )}
+                    </button>
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                        {selectedFile?.name || 'Uploaded media'}
+                      </p>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        {previewIsPlaying ? 'Playing preview' : 'Preview ready'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedFile(null);
+                      setPreviewAudioUrl(null);
+                      setTranscription('');
+                    }}
+                    className="px-2.5 py-1 rounded text-xs text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="studio-surface rounded-xl p-8 flex flex-col items-center justify-center text-center min-h-[190px]">
+              {transcribeRecordState === 'idle' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={startTranscribeRecording}
+                    className="w-16 h-16 rounded-full bg-[var(--emerald)] text-white flex items-center justify-center shadow-sm hover:opacity-90 transition-opacity mb-3"
+                    aria-label="Start microphone recording"
+                  >
+                    <Mic className="w-7 h-7" />
+                  </button>
+                  <p className="text-sm font-medium text-[var(--text-primary)]">Record Voice Memo</p>
+                  <p className="text-xs text-[var(--text-muted)] mt-1">
+                    Capture microphone audio directly for transcription
+                  </p>
+                </>
+              )}
+
+              {transcribeRecordState === 'recording' && (
+                <>
+                  <div className="text-xs font-mono tabular-nums font-semibold text-[var(--danger)] mb-3">
+                    Recording · {Math.floor(recordingSeconds / 60).toString().padStart(2, '0')}:
+                    {(recordingSeconds % 60).toString().padStart(2, '0')}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={stopTranscribeRecording}
+                    className="w-16 h-16 rounded-full bg-[var(--danger-soft)] border-2 border-[var(--danger)] text-[var(--danger)] flex items-center justify-center mb-3"
+                    aria-label="Stop recording"
+                  >
+                    <Square className="w-6 h-6 fill-current" />
+                  </button>
+                  <p className="text-xs text-[var(--text-muted)]">Click stop when finished</p>
+                </>
+              )}
+
+              {transcribeRecordState === 'recorded' && (
+                <div className="w-full max-w-sm space-y-3">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">
+                    Recording captured ({Math.floor(recordingSeconds / 60)}m {recordingSeconds % 60}s)
+                  </p>
+                  {previewAudioUrl && (
+                    <div className="studio-input rounded-lg p-2.5 flex items-center gap-3">
+                      <audio
+                        ref={previewAudioRef}
+                        src={previewAudioUrl}
+                        onEnded={() => setPreviewIsPlaying(false)}
+                        className="hidden"
+                      />
                       <button
                         type="button"
                         onClick={togglePreviewPlayback}
-                        className="w-10 h-10 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center transition-transform active:scale-95 shrink-0 shadow-lg"
-                        title={previewIsPlaying ? "Pause preview" : "Play preview audio"}
+                        className="studio-btn-primary w-8 h-8 shrink-0"
+                        aria-label={previewIsPlaying ? 'Pause recording' : 'Play recording'}
                       >
-                        {previewIsPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+                        {previewIsPlaying ? (
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
+                        )}
                       </button>
+                      <span className="text-xs text-[var(--text-secondary)] truncate">
+                        {previewIsPlaying ? 'Playing recording...' : 'Listen to recording'}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={clearTranscribeRecording}
+                    className="text-xs font-medium text-[var(--danger)] hover:underline"
+                  >
+                    Discard and record again
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {transcribeError && (
+            <div className="p-3 rounded-lg bg-[var(--danger-soft)] border border-[var(--danger)]/30 text-xs text-[var(--danger)] flex items-center gap-2">
+              <X className="w-4 h-4 shrink-0" />
+              <span>{transcribeError}</span>
+            </div>
+          )}
+
+          {/* Output Format 3D Cards & Options */}
+          <motion.div
+            variants={SCROLL_SECTION_VARIANTS}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.12 }}
+            className="pt-4 border-t border-[var(--border-subtle)] space-y-4"
+          >
+            <h3 className="text-xs font-semibold text-[var(--text-secondary)]">Output Format</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {[
+                { id: 'verbatim', label: 'Verbatim', desc: 'Word-for-word with cues' },
+                { id: 'clean', label: 'Clean Editorial', desc: 'Polished, no filler words' },
+                { id: 'summary', label: 'Summary', desc: 'Key takeaways & actions' },
+                { id: 'srt', label: 'Subtitles (.SRT)', desc: 'Timecoded caption cues' },
+              ].map((m) => {
+                const isActiveFormat = transcribeMode === m.id;
+                return (
+                  <TiltCard
+                    key={m.id}
+                    role="button"
+                    tabIndex={0}
+                    maxTilt={9}
+                    scaleOnHover={1.03}
+                    glareOpacity={0.2}
+                    active={isActiveFormat}
+                    onClick={() => setTranscribeMode(m.id as TranscribeMode)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setTranscribeMode(m.id as TranscribeMode);
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      isActiveFormat
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)]'
+                        : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
+                    <p className="depth-layer-md text-xs font-semibold text-[var(--text-primary)]">{m.label}</p>
+                    <p className="depth-layer-sm text-[11px] text-[var(--text-muted)] mt-0.5">{m.desc}</p>
+                  </TiltCard>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="relative">
+                <label htmlFor="transcribe-lang" className="sr-only">
+                  Output Language
+                </label>
+                <div className="flex items-center gap-1.5 studio-input rounded-lg px-2.5 py-2">
+                  <Languages className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                  <select
+                    id="transcribe-lang"
+                    value={transcribeLanguage}
+                    onChange={(e) => setTranscribeLanguage(e.target.value as 'auto' | 'nl' | 'en')}
+                    className="w-full min-w-0 bg-transparent text-xs font-medium text-[var(--text-primary)] outline-none appearance-none cursor-pointer pr-1 truncate"
+                  >
+                    <option value="auto">Auto Language</option>
+                    <option value="nl">Dutch (Nederlands)</option>
+                    <option value="en">English</option>
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none shrink-0" />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTranscribeTimestamps(!transcribeTimestamps)}
+                className={`px-3 py-2 rounded-lg border flex items-center justify-between text-xs transition-colors ${
+                  transcribeTimestamps
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 font-medium">
+                  <Clock className="w-3.5 h-3.5" />
+                  Timestamps
+                </span>
+                <span className="font-mono text-[11px]">{transcribeTimestamps ? 'On' : 'Off'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTranscribeDiarization(!transcribeDiarization)}
+                className={`px-3 py-2 rounded-lg border flex items-center justify-between text-xs transition-colors ${
+                  transcribeDiarization
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
+                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 font-medium">
+                  <User className="w-3.5 h-3.5" />
+                  Speaker Labels
+                </span>
+                <span className="font-mono text-[11px]">{transcribeDiarization ? 'On' : 'Off'}</span>
+              </button>
+            </div>
+          </motion.div>
+
+          {transcription && (
+            <motion.div
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.24, ease: EASE_OUT_EXPO }}
+              className="pt-4 border-t border-[var(--border-subtle)] space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-[var(--text-muted)] tabular-nums">
+                  <span className="font-semibold text-[var(--text-primary)]">Transcript</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{transcription.trim().split(/\s+/).filter(Boolean).length} words</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{transcription.length} chars</span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleCopyTranscript}
+                    className="studio-btn-secondary h-8 px-2.5 text-xs"
+                  >
+                    {copiedToClipboard ? (
+                      <Check className="w-3.5 h-3.5 text-[var(--emerald)]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedToClipboard ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTranscript('txt')}
+                    className="studio-btn-secondary h-8 px-2.5 text-xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>.TXT</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTranscript('srt')}
+                    className="studio-btn-secondary h-8 px-2.5 text-xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>.SRT</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadTranscript('md')}
+                    className="studio-btn-secondary h-8 px-2.5 text-xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>.MD</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendToAgentScene}
+                    className="studio-btn-primary h-8 px-3 text-xs"
+                    title="Send lines into Dialogue mode to re-voice"
+                  >
+                    <span>Send to Dialogue</span>
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                value={transcription}
+                onChange={(e) => setTranscription(e.target.value)}
+                className="studio-input w-full h-64 rounded-xl p-4 font-mono text-xs sm:text-sm leading-relaxed resize-y"
+                placeholder="Transcribed text will appear here..."
+              />
+            </motion.div>
+          )}
+        </motion.div>
+      )}
+
+      {/* --- BATCH QUEUE MODE --- */}
+      {mode === 'batch' && (
+        <motion.div
+          key="panel-batch"
+          variants={PANEL_TAB_VARIANTS}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          className="space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm">
+              <ListOrdered className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="font-display font-semibold text-[var(--text-primary)]">
+                Batch Queue
+              </h2>
+              <span className="text-xs text-[var(--text-muted)] tabular-nums">
+                ({batchQueue.length} {batchQueue.length === 1 ? 'item' : 'items'})
+              </span>
+            </div>
+
+            {batchQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBatchQueue([])}
+                className="text-xs font-medium text-[var(--danger)] hover:underline"
+              >
+                Clear All
+              </button>
+            )}
+          </div>
+
+          <div className="border border-[var(--border-subtle)] rounded-xl divide-y divide-[var(--border-subtle)] bg-[var(--bg-elevated)] max-h-[420px] overflow-y-auto">
+            {batchQueue.length === 0 ? (
+              <div className="py-16 px-4 text-center">
+                <ListPlus className="w-8 h-8 mx-auto mb-3 text-[var(--text-muted)] opacity-60" />
+                <p className="text-sm font-medium text-[var(--text-primary)]">Your batch queue is empty</p>
+                <p className="text-xs text-[var(--text-muted)] mt-1 mb-4">
+                  Add scripts from Single Voice or Dialogue mode to combine them into one continuous audio file.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setMode('single')}
+                  className="studio-btn-secondary h-9 px-4 text-xs"
+                >
+                  Create in Single Voice
+                </button>
+              </div>
+            ) : (
+              <AnimatePresence initial={false}>
+                {batchQueue.map((item, index) => (
+                  <motion.div
+                    key={item.id}
+                    layout
+                    initial={{ opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, x: -16 }}
+                    transition={SPRING_GENTLE}
+                    className="p-3.5 flex items-center justify-between gap-4 hover:bg-[var(--bg-subtle)] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-6 text-xs font-mono tabular-nums text-[var(--text-muted)] shrink-0">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
                       <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white truncate">
-                          {selectedFile?.name || 'Uploaded Audio'}
-                        </p>
-                        <p className="text-[10px] text-emerald-400 font-mono">
-                          {previewIsPlaying ? "Playing audio preview..." : "Click to inspect audio before transcribe"}
+                        <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                          <span className="font-medium text-[var(--text-primary)]">
+                            {item.type === 'single' ? 'Single Voice' : 'Dialogue'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            {item.type === 'single'
+                              ? item.persona.name
+                              : `${item.persona1.name} & ${item.persona2.name}`}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--text-muted)] truncate mt-0.5 max-w-md">
+                          {item.type === 'single' ? item.text : item.turns[0]?.text || 'Dialogue scene'}
                         </p>
                       </div>
                     </div>
 
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedFile(null);
-                        setPreviewAudioUrl(null);
-                        setTranscription('');
-                      }}
-                      className="text-xs text-[#FC413D]/70 hover:text-[#FC413D] px-2.5 py-1 rounded-lg hover:bg-[#FC413D]/10 transition-colors shrink-0"
+                      onClick={() => removeFromBatch(item.id)}
+                      className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors shrink-0"
+                      title="Remove from queue"
+                      aria-label={`Remove item ${index + 1}`}
                     >
-                      Clear
+                      <X className="w-4 h-4" />
                     </button>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="border border-white/[0.08] rounded-2xl p-8 bg-[#18191D]/40 flex flex-col items-center justify-center text-center min-h-[220px]">
-                {transcribeRecordState === 'idle' && (
-                  <div className="flex flex-col items-center">
-                    <button 
-                      onClick={startTranscribeRecording} 
-                      className="w-20 h-20 bg-emerald-500 hover:bg-emerald-400 text-black rounded-full flex items-center justify-center shadow-[0_0_40px_rgba(16,185,129,0.35)] transition-all hover:scale-105 active:scale-95 mb-4 group"
-                    >
-                      <Mic className="w-8 h-8 group-hover:scale-110 transition-transform" />
-                    </button>
-                    <p className="text-white font-semibold text-base">Record Voice Memo</p>
-                    <p className="text-xs text-[#8f929b] mt-1 font-light">Direct stream capture via Web Audio</p>
-                  </div>
-                )}
-                
-                {transcribeRecordState === 'recording' && (
-                  <div className="flex flex-col items-center">
-                    <div className="flex items-center gap-2 mb-3 px-3 py-1 rounded-full bg-[#FC413D]/10 border border-[#FC413D]/30 text-[#FC413D] text-xs font-mono font-bold animate-pulse">
-                      <span className="w-2 h-2 rounded-full bg-[#FC413D]" />
-                      LIVE RECORDING • {Math.floor(recordingSeconds / 60).toString().padStart(2, '0')}:{(recordingSeconds % 60).toString().padStart(2, '0')}
-                    </div>
-
-                    <button 
-                      onClick={stopTranscribeRecording} 
-                      className="w-20 h-20 bg-[#121317] border-2 border-[#FC413D] text-[#FC413D] hover:bg-[#FC413D]/10 rounded-full flex items-center justify-center transition-all animate-pulse shadow-[0_0_30px_rgba(252,65,61,0.3)] mb-4"
-                      title="Stop recording"
-                    >
-                      <Square className="w-7 h-7 fill-current" />
-                    </button>
-                    <p className="text-[#FC413D] font-medium text-sm">Tap square to complete capture</p>
-                  </div>
-                )}
-
-                {transcribeRecordState === 'recorded' && (
-                  <div className="flex flex-col items-center animate-in zoom-in-95 duration-200 w-full max-w-sm">
-                    <div className="w-14 h-14 bg-emerald-500/10 border border-emerald-500/30 rounded-full flex items-center justify-center mb-3">
-                       <Activity className="w-7 h-7 text-emerald-400" />
-                    </div>
-                    <p className="text-white font-semibold text-base">Audio Recorded</p>
-                    <p className="text-xs text-[#8f929b] mt-0.5 mb-4">
-                      Captured session ({Math.floor(recordingSeconds / 60)}m {recordingSeconds % 60}s)
-                    </p>
-
-                    {previewAudioUrl && (
-                      <div className="w-full bg-[#121317] border border-white/[0.08] rounded-xl p-3 flex items-center justify-between gap-3 mb-4">
-                        <audio 
-                          ref={previewAudioRef} 
-                          src={previewAudioUrl} 
-                          onEnded={() => setPreviewIsPlaying(false)} 
-                          className="hidden" 
-                        />
-                        <button
-                          type="button"
-                          onClick={togglePreviewPlayback}
-                          className="w-9 h-9 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black flex items-center justify-center transition-transform active:scale-95 shrink-0"
-                        >
-                          {previewIsPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                        </button>
-                        <span className="text-xs text-[#B7BFD9] font-mono truncate flex-1 text-left">
-                          {previewIsPlaying ? "Playing recorded audio..." : "Listen to recording"}
-                        </span>
-                      </div>
-                    )}
-                    
-                    <button 
-                      onClick={clearTranscribeRecording} 
-                      className="text-xs font-semibold text-[#FC413D]/80 hover:text-[#FC413D] hover:bg-[#FC413D]/10 px-4 py-2 rounded-full transition-colors"
-                    >
-                      Discard & Record Again
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            
-            {transcribeError && (
-              <div className="mt-4 p-3 bg-[#FC413D]/10 border border-[#FC413D]/30 rounded-xl text-xs font-medium text-[#FC413D] flex items-center gap-2">
-                <X className="w-4 h-4 shrink-0" />
-                <span>{transcribeError}</span>
-              </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
             )}
           </div>
-
-          {/* Engine Parameters Suite */}
-          <div className="bg-[#121317] border border-white/[0.08] rounded-[1.75rem] p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-[#A8ABB3] uppercase tracking-wider flex items-center gap-2">
-                <SlidersHorizontal className="w-3.5 h-3.5 text-emerald-400" />
-                Output Configuration
-              </span>
-              <span className="text-[10px] text-[#6d717b] uppercase font-mono">Gemini 3 Multimodal</span>
-            </div>
-
-            {/* Mode selection pills */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {[
-                { id: 'verbatim', label: 'Verbatim Forensic', desc: 'Exact timestamps & sound FX' },
-                { id: 'clean', label: 'Clean Editorial', desc: 'No stutter, filler words or um' },
-                { id: 'summary', label: 'Executive Summary', desc: 'Key takeaways & action items' },
-                { id: 'srt', label: 'Subtitle Track (.SRT)', desc: 'Broadcast ready captions' },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setTranscribeMode(m.id as TranscribeMode)}
-                  className={`p-3 rounded-xl border text-left transition-all ${
-                    transcribeMode === m.id
-                      ? 'bg-emerald-500/10 border-emerald-500/50 text-white shadow-sm'
-                      : 'bg-[#18191D]/40 border-white/[0.06] text-[#8f929b] hover:text-white hover:bg-[#18191D]'
-                  }`}
-                >
-                  <p className={`text-xs font-bold ${transcribeMode === m.id ? 'text-emerald-400' : 'text-white'}`}>
-                    {m.label}
-                  </p>
-                  <p className="text-[10px] text-[#8f929b] mt-0.5 leading-snug">{m.desc}</p>
-                </button>
-              ))}
-            </div>
-
-            {/* Language & Diarization toggles */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-white/[0.06]">
-              {/* Language Selector */}
-              <div className="bg-[#18191D]/60 border border-white/[0.06] p-2.5 rounded-xl flex items-center justify-between">
-                <label className="text-[11px] font-semibold text-[#8f929b] flex items-center gap-1.5">
-                  <Languages className="w-3.5 h-3.5 text-cyan-400" />
-                  Language
-                </label>
-                <select
-                  value={transcribeLanguage}
-                  onChange={(e) => setTranscribeLanguage(e.target.value as any)}
-                  className="bg-[#121317] border border-white/10 text-xs text-white rounded-lg px-2.5 py-1 outline-none cursor-pointer"
-                >
-                  <option value="auto">Auto Detect</option>
-                  <option value="nl">Nederlands (NL)</option>
-                  <option value="en">English (EN)</option>
-                </select>
-              </div>
-
-              {/* Timestamps toggle */}
-              <button
-                type="button"
-                onClick={() => setTranscribeTimestamps(!transcribeTimestamps)}
-                className={`p-2.5 rounded-xl border flex items-center justify-between text-xs transition-all ${
-                  transcribeTimestamps
-                    ? 'bg-white/[0.06] border-white/20 text-white'
-                    : 'bg-[#18191D]/40 border-white/[0.06] text-[#8f929b]'
-                }`}
-              >
-                <span className="flex items-center gap-1.5 font-medium">
-                  <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                  Include Timestamps
-                </span>
-                <span className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[10px] ${
-                  transcribeTimestamps ? 'bg-indigo-500 text-white' : 'bg-white/10 text-transparent'
-                }`}>✓</span>
-              </button>
-
-              {/* Diarization toggle */}
-              <button
-                type="button"
-                onClick={() => setTranscribeDiarization(!transcribeDiarization)}
-                className={`p-2.5 rounded-xl border flex items-center justify-between text-xs transition-all ${
-                  transcribeDiarization
-                    ? 'bg-white/[0.06] border-white/20 text-white'
-                    : 'bg-[#18191D]/40 border-white/[0.06] text-[#8f929b]'
-                }`}
-              >
-                <span className="flex items-center gap-1.5 font-medium">
-                  <User className="w-3.5 h-3.5 text-amber-400" />
-                  Speaker Diarization
-                </span>
-                <span className={`w-3.5 h-3.5 rounded flex items-center justify-center text-[10px] ${
-                  transcribeDiarization ? 'bg-amber-500 text-black font-bold' : 'bg-white/10 text-transparent'
-                }`}>✓</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Extracted Data & Pro Export Suite */}
-          {transcription && (
-            <div className="bg-[#121317] border border-white/[0.08] rounded-[1.75rem] p-6 space-y-4 animate-in fade-in slide-in-from-bottom-3 duration-300">
-              {/* Stats & Title Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-t-0 border-b border-white/[0.06]">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="text-xs font-bold uppercase tracking-wider text-white">
-                    Extraction Output
-                  </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
-                    {transcribeMode.toUpperCase()}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3 text-xs font-mono text-[#8f929b]">
-                  <span>{transcription.trim().split(/\s+/).filter(Boolean).length} words</span>
-                  <span>•</span>
-                  <span>~{Math.max(1, Math.ceil(transcription.trim().split(/\s+/).filter(Boolean).length / 180))} min read</span>
-                  <span>•</span>
-                  <span>{transcription.length} chars</span>
-                </div>
-              </div>
-
-              {/* Action Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    onClick={handleCopyTranscript}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-white border border-white/[0.08] transition-all"
-                  >
-                    {copiedToClipboard ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-[#B7BFD9]" />}
-                    {copiedToClipboard ? 'Copied!' : 'Copy'}
-                  </button>
-
-                  <button
-                    onClick={() => handleDownloadTranscript('txt')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-[#B7BFD9] hover:text-white border border-white/[0.08] transition-all"
-                    title="Download as plain text file"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    .TXT
-                  </button>
-
-                  <button
-                    onClick={() => handleDownloadTranscript('srt')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-[#B7BFD9] hover:text-white border border-white/[0.08] transition-all"
-                    title="Download as subtitle (.srt)"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    .SRT
-                  </button>
-
-                  <button
-                    onClick={() => handleDownloadTranscript('md')}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-[#B7BFD9] hover:text-white border border-white/[0.08] transition-all"
-                    title="Download as Markdown report"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    .MD
-                  </button>
-                </div>
-
-                {/* Instant Send to Agent Scene Feature */}
-                <button
-                  type="button"
-                  onClick={handleSendToAgentScene}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 hover:text-white border border-indigo-500/40 transition-all shadow-sm"
-                  title="Send transcript dialogue into Agent Scene to re-synthesize with voice personas"
-                >
-                  <Wand2 className="w-3.5 h-3.5 text-indigo-400" />
-                  Load into Agent Scene ⚡
-                </button>
-              </div>
-
-              {/* Editable / Formatted Transcript Area */}
-              <textarea
-                value={transcription}
-                onChange={(e) => setTranscription(e.target.value)}
-                className="w-full h-72 bg-[#18191D] border border-white/[0.08] rounded-2xl p-5 text-white focus:outline-none focus:ring-1 focus:ring-emerald-500/50 resize-y font-mono text-xs sm:text-sm leading-relaxed scrollbar-thin scrollbar-thumb-[#45474D]"
-                placeholder="Transcribed text will appear here..."
-              />
-            </div>
-          )}
-
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
-      {/* --- BATCH MODE --- */}
-      {mode === 'batch' && (
-        <div className="animate-in fade-in slide-in-from-bottom-2 duration-300">
-           <div className="flex items-center justify-between mb-6 px-1">
-               <label className="text-sm font-semibold text-[#E6EAF0] flex items-center gap-2 uppercase tracking-widest">
-                 <ListOrdered className="w-4 h-4 text-[#3186FF]" />
-                 Execution Queue
-               </label>
-               <div className="flex items-center gap-4">
-                 <span className="text-xs font-medium text-[#B7BFD9]">{batchQueue.length} items</span>
-                 {batchQueue.length > 0 && (
-                    <button 
-                      onClick={() => setBatchQueue([])} 
-                      className="text-xs font-semibold text-[#FC413D]/80 hover:text-[#FC413D] hover:bg-[#FC413D]/10 px-3 py-1.5 rounded-full transition-colors"
-                    >
-                      Clear Queue
-                    </button>
-                 )}
-               </div>
-           </div>
-
-           <div className="bg-[#121317] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-5 mb-8 min-h-[300px] max-h-[500px] overflow-y-auto flex flex-col gap-3 shadow-inner scrollbar-thin scrollbar-thumb-[#45474D]">
-              {batchQueue.length === 0 ? (
-                  <div className="flex-1 flex flex-col items-center justify-center text-[#B7BFD9] text-sm font-medium gap-3 opacity-60">
-                    <ListPlus className="w-10 h-10" />
-                    Queue is empty. Add tasks from Single or Agent modes.
-                  </div>
-              ) : (
-                  batchQueue.map((item, index) => (
-                     <div key={item.id} className="bg-[#212226] border border-[rgba(230,234,240,0.06)] p-4 rounded-2xl flex items-center justify-between group hover:bg-[#2F3034] hover:border-[rgba(230,234,240,0.12)] transition-all">
-                         <div className="flex items-center gap-4 min-w-0">
-                            <div className="w-8 h-8 rounded-full bg-[#121317] border border-[rgba(230,234,240,0.06)] flex items-center justify-center text-[#B7BFD9] shadow-inner shrink-0">
-                               <span className="text-xs font-bold">{index + 1}</span>
-                            </div>
-                            <div className="flex flex-col min-w-0">
-                               <div className="flex items-center gap-2 mb-1">
-                                  {item.type === 'single' ? <User className="w-3.5 h-3.5 text-indigo-400"/> : <MessageSquare className="w-3.5 h-3.5 text-cyan-400"/>}
-                                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#E6EAF0]">
-                                     {item.type === 'single' ? 'Single Speaker' : 'Agent Scene'}
-                                  </span>
-                                  <span className="text-[10px] text-[#B7BFD9]/70 px-1.5 py-0.5 bg-[#121317] rounded-full">
-                                    {item.type === 'single' ? item.persona.name : `${item.persona1.name} & ${item.persona2.name}`}
-                                  </span>
-                               </div>
-                               <p className="text-sm text-[#B7BFD9] truncate max-w-[220px] sm:max-w-[350px]">
-                                  {item.type === 'single' ? item.text : `Scene excerpt: "${item.turns[0]?.text || 'Empty scene'}"`}
-                               </p>
-                            </div>
-                         </div>
-                         <button 
-                            onClick={() => removeFromBatch(item.id)} 
-                            className="p-2 text-[#FC413D]/60 hover:text-[#FC413D] hover:bg-[#FC413D]/10 rounded-full transition-colors opacity-0 group-hover:opacity-100 shrink-0"
-                            title="Remove from queue"
-                         >
-                            <X className="w-4 h-4" />
-                         </button>
-                     </div>
-                  ))
-              )}
-           </div>
-        </div>
-      )}
-
-      {/* Action Buttons Container */}
-      {mode === 'transcribe' ? (
-        <button
-          onClick={handleTranscribeClick}
-          disabled={isTranscribing || !activeFileForTranscription}
-          className="w-full py-4 px-6 bg-[#E6EAF0] hover:bg-white text-[#121317] font-bold text-lg rounded-full shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 transition-all duration-200 active:scale-[0.99]"
-        >
-          {isTranscribing ? (
-            <><Loader2 className="w-5 h-5 animate-spin" /> Processing Transcripts...</>
-          ) : (
-            <><FileText className="w-5 h-5 fill-current" /> Execute Transcription</>
-          )}
-        </button>
-      ) : mode === 'batch' ? (
-        <button
-          onClick={handleExecuteBatch}
-          disabled={isLoading || batchQueue.length === 0}
-          className="w-full py-4 px-6 bg-[#E6EAF0] hover:bg-white text-[#121317] font-bold text-lg rounded-full shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 transition-all duration-200 active:scale-[0.99]"
-        >
-          {isLoading ? (
-            <><Loader2 className="w-5 h-5 animate-spin" /> Processing Queue...</>
-          ) : (
-            <><Play className="w-5 h-5 fill-current ml-1" /> Execute Batch Sequence</>
-          )}
-        </button>
-      ) : (
-        <div className="flex gap-3">
+      {/* Primary Action Footer */}
+      <div className="mt-6 pt-5 border-t border-[var(--border-subtle)]">
+        {mode === 'transcribe' ? (
           <button
-            id="primary-generate-btn"
-            onClick={handleGenerate}
-            disabled={isLoading || (mode === 'single' ? !text.trim() : dialogueTurns.filter(t => t.text.trim()).length === 0)}
-            className="flex-1 py-4 px-6 bg-[#E6EAF0] hover:bg-white text-[#121317] font-bold text-lg rounded-full shadow-lg disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 transition-all duration-200 active:scale-[0.99]"
+            type="button"
+            onClick={handleTranscribeClick}
+            disabled={isTranscribing || !activeFileForTranscription}
+            className="studio-btn-primary w-full h-11 px-5 text-sm"
+          >
+            {isTranscribing ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Transcribing media...</span>
+              </>
+            ) : (
+              <>
+                <FileText className="w-4 h-4" />
+                <span>Transcribe Media</span>
+              </>
+            )}
+          </button>
+        ) : mode === 'batch' ? (
+          <button
+            type="button"
+            onClick={handleExecuteBatch}
+            disabled={isLoading || batchQueue.length === 0}
+            className="studio-btn-primary w-full h-11 px-5 text-sm"
           >
             {isLoading ? (
-              <><Loader2 className="w-5 h-5 animate-spin" /> Processing Artifact...</>
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Generating batch audio...</span>
+              </>
             ) : (
-              <><Play className="w-5 h-5 fill-current ml-1" /> Execute Synthesis</>
+              <>
+                <Play className="w-4 h-4 fill-current" />
+                <span>Generate Combined Audio</span>
+              </>
             )}
           </button>
-          <button
-            onClick={handleAddToBatch}
-            disabled={isLoading || (mode === 'single' ? !text.trim() : dialogueTurns.filter(t => t.text.trim()).length === 0)}
-            className="py-4 px-6 bg-[rgba(230,234,240,0.06)] hover:bg-[rgba(230,234,240,0.12)] text-[#B7BFD9] hover:text-white rounded-full transition-all duration-200 active:scale-[0.95] disabled:opacity-50 flex items-center justify-center"
-            title="Add configuration to Batch Queue"
-          >
-             <ListPlus className="w-6 h-6" />
-          </button>
-        </div>
-      )}
+        ) : (
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <button
+              id="primary-generate-btn"
+              type="button"
+              onClick={handleGenerate}
+              disabled={
+                isLoading ||
+                (mode === 'single'
+                  ? !text.trim()
+                  : dialogueTurns.filter(t => t.text.trim()).length === 0)
+              }
+              className="studio-btn-primary flex-1 h-11 px-5 text-sm"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Generating audio...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4 fill-current" />
+                  <span>{mode === 'single' ? 'Generate Speech' : 'Generate Dialogue'}</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAddToBatch}
+              disabled={
+                isLoading ||
+                (mode === 'single'
+                  ? !text.trim()
+                  : dialogueTurns.filter(t => t.text.trim()).length === 0)
+              }
+              className="studio-btn-secondary h-11 px-4 text-sm whitespace-nowrap"
+              title="Add current script to Batch Queue"
+            >
+              <ListPlus className="w-4 h-4" />
+              <span>Add to Queue</span>
+            </button>
+          </div>
+        )}
+      </div>
 
       {/* --- MODALS --- */}
 
       {/* Save Scene Modal */}
-      {showSaveSceneModal && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#121317]/80 backdrop-blur-md rounded-[2rem] animate-in fade-in duration-200">
-          <div className="bg-[#18191D] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-8 w-full max-w-sm shadow-2xl relative">
-            <button onClick={() => setShowSaveSceneModal(false)} className="absolute top-5 right-5 text-[#B7BFD9] hover:text-white"><X className="w-5 h-5" /></button>
-            <h3 className="text-xl font-bold text-white mb-6 flex items-center gap-2"><Save className="w-5 h-5 text-[#3186FF]" /> Save Scene</h3>
-            <form onSubmit={handleSaveScene} className="space-y-5">
-              <div>
-                <label className="block text-xs font-bold text-[#B7BFD9] uppercase tracking-widest mb-2">Scene Name</label>
-                <input 
-                  type="text" 
-                  required 
-                  value={saveSceneName} 
-                  onChange={(e) => setSaveSceneName(e.target.value)} 
-                  placeholder="e.g., Sequence Alpha" 
-                  className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-xl p-3 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none" 
-                />
-              </div>
-              <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setShowSaveSceneModal(false)} className="flex-1 py-3 px-4 bg-[rgba(230,234,240,0.06)] text-[#E6EAF0] rounded-full font-semibold hover:bg-[#2F3034] transition-colors">Cancel</button>
-                <button type="submit" disabled={!saveSceneName.trim()} className="flex-1 py-3 px-4 bg-[#3186FF] text-white rounded-full font-semibold hover:bg-[#3186FF]/90 disabled:opacity-50 transition-colors">Save</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {showSaveSceneModal && (
+          <motion.div
+            variants={MODAL_BACKDROP_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              variants={MODAL_DIALOG_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              style={{ transformPerspective: 1000 }}
+              className="studio-panel rounded-2xl p-6 w-full max-w-sm relative"
+            >
+              <button
+                type="button"
+                onClick={() => setShowSaveSceneModal(false)}
+                aria-label="Close modal"
+                className="absolute top-4 right-4 p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <h3 className="font-display text-base font-semibold text-[var(--text-primary)] mb-4">
+                Save Dialogue Scene
+              </h3>
+              <form onSubmit={handleSaveScene} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="save-scene-name"
+                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  >
+                    Scene Name
+                  </label>
+                  <input
+                    id="save-scene-name"
+                    type="text"
+                    required
+                    value={saveSceneName}
+                    onChange={(e) => setSaveSceneName(e.target.value)}
+                    placeholder="e.g., Product Intro Script"
+                    className="studio-input w-full rounded-lg p-2.5 text-sm"
+                  />
+                </div>
+                <div className="flex gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowSaveSceneModal(false)}
+                    className="studio-btn-secondary flex-1 h-10 text-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!saveSceneName.trim()}
+                    className="studio-btn-primary flex-1 h-10 text-sm"
+                  >
+                    Save
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Load Scene Modal */}
-      {showLoadSceneModal && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#121317]/80 backdrop-blur-md rounded-[2rem] animate-in fade-in duration-200">
-          <div className="bg-[#18191D] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-8 w-full max-w-md shadow-2xl relative flex flex-col max-h-[80%]">
-            <button onClick={() => setShowLoadSceneModal(false)} className="absolute top-5 right-5 text-[#B7BFD9] hover:text-white"><X className="w-5 h-5" /></button>
-            <h3 className="text-xl font-bold text-white mb-6 flex items-center gap-2"><FolderOpen className="w-5 h-5 text-[#3186FF]" /> Load Sequence</h3>
-            
-            <div className="flex-1 overflow-y-auto space-y-3 pr-2 scrollbar-thin scrollbar-thumb-[#45474D]">
-              {savedScenes.length === 0 ? (
-                <div className="text-center py-10 text-[#B7BFD9] text-sm font-medium">
-                  No sequences stored in memory.
-                </div>
-              ) : (
-                savedScenes.map(scene => (
-                  <div key={scene.id} className="group bg-[#212226] border border-[rgba(230,234,240,0.06)] p-4 rounded-2xl flex items-center justify-between hover:bg-[#2F3034] transition-all cursor-pointer" onClick={() => handleLoadScene(scene)}>
-                    <div className="flex-1 min-w-0 pr-4">
-                      <h4 className="text-base font-semibold text-white truncate">{scene.name}</h4>
-                      <div className="flex items-center gap-3 mt-1.5 text-xs text-[#B7BFD9]">
-                        <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {new Date(scene.date).toLocaleDateString()}</span>
-                        <span>•</span>
-                        <span className="font-mono">{scene.turns.length} turns</span>
+      <AnimatePresence>
+        {showLoadSceneModal && (
+          <motion.div
+            variants={MODAL_BACKDROP_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              variants={MODAL_DIALOG_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              style={{ transformPerspective: 1000 }}
+              className="studio-panel rounded-2xl p-6 w-full max-w-md relative flex flex-col max-h-[80vh]"
+            >
+              <button
+                type="button"
+                onClick={() => setShowLoadSceneModal(false)}
+                aria-label="Close modal"
+                className="absolute top-4 right-4 p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <h3 className="font-display text-base font-semibold text-[var(--text-primary)] mb-4">
+                Saved Scenes
+              </h3>
+
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {savedScenes.length === 0 ? (
+                  <p className="text-center py-10 text-sm text-[var(--text-muted)]">
+                    No saved scenes yet.
+                  </p>
+                ) : (
+                  savedScenes.map(scene => (
+                    <TiltCard
+                      key={scene.id}
+                      role="button"
+                      tabIndex={0}
+                      maxTilt={5}
+                      scaleOnHover={1.015}
+                      glareOpacity={0.16}
+                      onClick={() => handleLoadScene(scene)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleLoadScene(scene);
+                        }
+                      }}
+                      className="studio-surface rounded-xl p-3.5 flex items-center justify-between gap-3 hover:border-[var(--border-strong)] cursor-pointer"
+                    >
+                      <div className="min-w-0 depth-layer-sm">
+                        <h4 className="text-sm font-medium text-[var(--text-primary)] truncate">
+                          {scene.name}
+                        </h4>
+                        <div className="flex items-center gap-2 mt-1 text-xs text-[var(--text-muted)] tabular-nums">
+                          <span>{new Date(scene.date).toLocaleDateString()}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{scene.turns.length} lines</span>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); handleLoadScene(scene); }}
-                        className="p-2.5 bg-[#3186FF]/10 text-[#3186FF] hover:bg-[#3186FF] hover:text-white rounded-full transition-colors"
-                        title="Load Scene"
-                      >
-                        <FolderOpen className="w-4 h-4" />
-                      </button>
-                      <button 
+                      <button
+                        type="button"
                         onClick={(e) => handleDeleteScene(e, scene.id)}
-                        className="p-2.5 bg-[#FC413D]/10 text-[#FC413D] hover:bg-[#FC413D] hover:text-white rounded-full transition-colors"
-                        title="Delete Scene"
+                        className="depth-layer-md p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors relative z-20"
+                        aria-label={`Delete ${scene.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                    </TiltCard>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
-      {/* Dialogue Presets / Templates Modal */}
-      {showTemplateModal && (
-        <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#121317]/85 backdrop-blur-md rounded-[2rem] animate-in fade-in duration-200">
-          <div className="bg-[#18191D] border border-white/[0.1] rounded-[1.75rem] p-7 w-full max-w-lg shadow-[0_32px_80px_rgba(0,0,0,0.6)] relative flex flex-col max-h-[85%]">
-            <button 
-              onClick={() => setShowTemplateModal(false)} 
-              className="absolute top-5 right-5 text-[#B7BFD9] hover:text-white p-1 rounded-full hover:bg-white/[0.06] transition-colors"
+      {/* Dialogue Presets Modal */}
+      <AnimatePresence>
+        {showTemplateModal && (
+          <motion.div
+            variants={MODAL_BACKDROP_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              variants={MODAL_DIALOG_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              style={{ transformPerspective: 1000 }}
+              className="studio-panel rounded-2xl p-6 w-full max-w-lg relative flex flex-col max-h-[82vh]"
             >
-              <X className="w-5 h-5" />
-            </button>
-            
-            <div className="mb-5">
-              <h3 className="text-xl font-bold text-white flex items-center gap-2 mb-1">
-                <Wand2 className="w-5 h-5 text-indigo-400" /> 
-                Dialogue Presets
-              </h3>
-              <p className="text-xs text-[#8f929b]">
-                Select a pre-configured multi-speaker scene with expressive emotions and sound FX.
-              </p>
-            </div>
-            
-            <div className="flex-1 overflow-y-auto space-y-3 pr-1 scrollbar-thin scrollbar-thumb-[#45474D]">
-              {DIALOGUE_TEMPLATES.map((tpl) => (
-                <div 
-                  key={tpl.name}
-                  onClick={() => applyDialogueTemplate(tpl)}
-                  className="group bg-[#212226] border border-white/[0.06] hover:border-indigo-500/50 p-4 rounded-2xl flex flex-col gap-2 hover:bg-[#282a30] transition-all cursor-pointer relative overflow-hidden"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-bold text-white group-hover:text-indigo-300 transition-colors">
-                      {tpl.name}
-                    </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-[#A8ABB3] border border-white/[0.08]">
-                      {tpl.persona1Base} & {tpl.persona2Base}
-                    </span>
-                  </div>
-
-                  <p className="text-xs text-[#8f929b] leading-relaxed">
-                    {tpl.description}
-                  </p>
-
-                  <div className="mt-1 pt-2 border-t border-white/[0.04] text-[11px] text-[#A8ABB3]/80 italic truncate font-light">
-                    "{tpl.turns[0].text}"
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-4 mt-2 border-t border-white/[0.06] flex justify-end">
               <button
                 type="button"
                 onClick={() => setShowTemplateModal(false)}
-                className="px-5 py-2 rounded-full text-xs font-semibold text-[#B7BFD9] hover:text-white bg-white/[0.05] hover:bg-white/[0.1] transition-all"
+                aria-label="Close modal"
+                className="absolute top-4 right-4 p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
               >
-                Close
+                <X className="w-4 h-4" />
               </button>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* Voice Cloning Modal */}
-      {showCloneForm && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-[#121317]/80 backdrop-blur-md rounded-[2rem] animate-in fade-in duration-200">
-          <div className="bg-[#18191D] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-8 w-full max-w-md shadow-2xl relative">
-            <button 
-              onClick={() => { setShowCloneForm(false); resetForms(); }}
-              className="absolute top-5 right-5 text-[#B7BFD9] hover:text-white"
-            >
-              <X className="w-5 h-5" />
-            </button>
-            <h3 className="text-xl font-bold text-white mb-6 flex items-center gap-2">
-              <Mic className="w-5 h-5 text-emerald-400" /> Voice Cloning Protocol
-            </h3>
-            <div className="space-y-6">
-              {cloneState === 'idle' || cloneState === 'recording' ? (
-                <>
-                  <div className="bg-[#212226] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-5 shadow-inner">
-                    <p className="text-[10px] text-[#B7BFD9] mb-3 font-bold uppercase tracking-widest">Calibration Script:</p>
-                    <p className="text-base text-white font-serif leading-relaxed italic">
-                      "The quick brown fox jumps over the lazy dog. Voice cloning technology allows artificial intelligence to understand the unique characteristics of speech, including tone, pitch, and cadence."
-                    </p>
-                  </div>
-                  <div className="flex flex-col items-center justify-center py-6">
-                    {cloneState === 'idle' ? (
-                      <button onClick={startRecording} className="w-20 h-20 bg-[#FC413D] hover:bg-[#FC413D]/90 text-white rounded-full flex items-center justify-center shadow-[0_0_20px_rgba(252,65,61,0.3)] transition-all hover:scale-105">
-                        <Mic className="w-8 h-8" />
-                      </button>
-                    ) : (
-                      <button onClick={stopRecording} className="w-20 h-20 bg-[#121317] border-2 border-[#FC413D] text-[#FC413D] hover:bg-[#FC413D]/10 rounded-full flex items-center justify-center transition-all animate-pulse">
-                        <Square className="w-8 h-8 fill-current" />
-                      </button>
-                    )}
-                    <p className="text-sm font-medium text-[#B7BFD9] mt-5">
-                      {cloneState === 'idle' ? 'Click to begin calibration' : 'Recording... Click to stop'}
-                    </p>
-                    {cloneError && (
-                      <p className="text-xs font-medium text-[#FC413D] mt-3 text-center">{cloneError}</p>
-                    )}
-                  </div>
-                </>
-              ) : cloneState === 'recorded' || cloneState === 'training' ? (
-                 <form onSubmit={trainClonedVoice} className="space-y-5 animate-in slide-in-from-right-4 duration-300">
-                    <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 flex items-center gap-4">
-                      <div className="w-12 h-12 bg-emerald-500/20 rounded-full flex items-center justify-center"><Activity className="w-6 h-6 text-emerald-400" /></div>
-                      <div>
-                        <p className="text-base font-bold text-emerald-400">Data Captured</p>
-                        <p className="text-xs text-emerald-400/70 font-medium">Ready for model training.</p>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold text-[#B7BFD9] uppercase tracking-widest mb-2">Assign Designation</label>
-                      <input type="text" required value={cloneName} onChange={(e) => setCloneName(e.target.value)} placeholder="e.g., Operator Primary" className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-xl p-3 text-sm font-medium text-white focus:ring-2 focus:ring-emerald-500/50 outline-none" disabled={cloneState === 'training'} />
-                    </div>
-                    <button type="submit" disabled={!cloneName.trim() || cloneState === 'training'} className="w-full py-4 px-4 bg-[#E6EAF0] text-[#121317] rounded-full font-bold hover:bg-white disabled:opacity-50 transition-colors flex items-center justify-center gap-2">
-                      {cloneState === 'training' ? <><Loader2 className="w-5 h-5 animate-spin" />Processing Voice Data...</> : 'Train Custom Model'}
-                    </button>
-                 </form>
-              ) : null}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Advanced Persona Builder Modal */}
-      {showCreateForm && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-[#121317]/80 backdrop-blur-md rounded-[2rem] animate-in fade-in duration-200">
-          <div className="bg-[#18191D] border border-[rgba(230,234,240,0.06)] rounded-[1.5rem] p-8 w-full max-w-lg shadow-2xl relative">
-            <button onClick={() => { setShowCreateForm(false); resetForms(); }} className="absolute top-5 right-5 text-[#B7BFD9] hover:text-white"><X className="w-5 h-5" /></button>
-            <h3 className="text-xl font-bold text-white mb-6 flex items-center gap-2"><SlidersHorizontal className="w-5 h-5 text-[#3186FF]" /> {editingPersonaId ? 'Modify Style Vector' : 'Style Vector Builder'}</h3>
-            
-            <form onSubmit={handleSavePersona} className="space-y-6">
-              <div className="grid grid-cols-2 gap-5">
-                <div className="col-span-2 sm:col-span-1">
-                  <label className="block text-xs font-bold text-[#B7BFD9] uppercase tracking-widest mb-2">Designation</label>
-                  <input type="text" required value={newPersonaName} onChange={(e) => setNewPersonaName(e.target.value)} placeholder="e.g., Instructor" className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-xl p-3 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none" />
-                </div>
-                <div className="col-span-2 sm:col-span-1">
-                  <label className="block text-xs font-bold text-[#B7BFD9] uppercase tracking-widest mb-2">Base Model</label>
-                  <select value={newPersonaBase} onChange={(e) => setNewPersonaBase(e.target.value as VoiceName)} className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-xl p-3 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none appearance-none cursor-pointer">
-                    {DEFAULT_PERSONAS.map(p => <option key={p.id} value={p.baseVoice}>{p.name} ({p.description})</option>)}
-                  </select>
-                </div>
+              <div className="mb-4">
+                <h3 className="font-display text-base font-semibold text-[var(--text-primary)]">
+                  Dialogue Templates
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  Load a sample two-speaker script with expressive pacing and cues.
+                </p>
               </div>
 
-              <div className="p-5 rounded-2xl bg-[#212226] border border-[rgba(230,234,240,0.06)] space-y-5 shadow-inner">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-[#E6EAF0]">Vocal Parameters</p>
-                
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-medium text-[#B7BFD9] mb-1.5">Emotion Matrix</label>
-                    <select value={personaEmotion} onChange={(e) => setPersonaEmotion(e.target.value)} className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-lg p-2.5 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none appearance-none cursor-pointer">
-                      {EMOTION_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
+              <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+                {DIALOGUE_TEMPLATES.map((tpl) => (
+                  <TiltCard
+                    key={tpl.name}
+                    role="button"
+                    tabIndex={0}
+                    maxTilt={5}
+                    scaleOnHover={1.015}
+                    glareOpacity={0.18}
+                    onClick={() => applyDialogueTemplate(tpl)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        applyDialogueTemplate(tpl);
+                      }
+                    }}
+                    className="w-full text-left studio-surface rounded-xl p-4 hover:border-[var(--accent-border)] cursor-pointer"
+                  >
+                    <div className="depth-layer-md flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        {tpl.name}
+                      </span>
+                      <span className="text-xs font-mono text-[var(--text-muted)]">
+                        {tpl.persona1Base} &amp; {tpl.persona2Base}
+                      </span>
+                    </div>
+                    <p className="depth-layer-sm text-xs text-[var(--text-muted)] mt-1">{tpl.description}</p>
+                  </TiltCard>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Voice Cloning Modal */}
+      <AnimatePresence>
+        {showCloneForm && (
+          <motion.div
+            variants={MODAL_BACKDROP_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              variants={MODAL_DIALOG_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              style={{ transformPerspective: 1000 }}
+              className="studio-panel rounded-2xl p-6 w-full max-w-md relative"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCloneForm(false);
+                  resetForms();
+                }}
+                aria-label="Close modal"
+                className="absolute top-4 right-4 p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <h3 className="font-display text-base font-semibold text-[var(--text-primary)] mb-4">
+                Clone Voice from Sample
+              </h3>
+
+              {cloneState === 'idle' || cloneState === 'recording' ? (
+                <div className="space-y-5">
+                  <div className="studio-surface rounded-xl p-4">
+                    <p className="text-xs font-medium text-[var(--text-muted)] mb-1.5">
+                      Read this calibration phrase aloud:
+                    </p>
+                    <p className="text-sm text-[var(--text-primary)] leading-relaxed italic">
+                      "The quick brown fox jumps over the lazy dog. Clear speech cadence helps capture natural tone and inflection."
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col items-center py-3">
+                    {cloneState === 'idle' ? (
+                      <motion.button
+                        type="button"
+                        whileHover={{ scale: 1.06 }}
+                        whileTap={{ scale: 0.94 }}
+                        onClick={startRecording}
+                        className="w-16 h-16 rounded-full bg-[var(--danger)] text-white flex items-center justify-center hover:opacity-90 transition-opacity"
+                        aria-label="Start recording voice sample"
+                      >
+                        <Mic className="w-7 h-7" />
+                      </motion.button>
+                    ) : (
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.94 }}
+                        onClick={stopRecording}
+                        className="w-16 h-16 rounded-full bg-[var(--danger-soft)] border-2 border-[var(--danger)] text-[var(--danger)] flex items-center justify-center"
+                        aria-label="Stop recording voice sample"
+                      >
+                        <Square className="w-6 h-6 fill-current" />
+                      </motion.button>
+                    )}
+                    <p className="text-xs text-[var(--text-muted)] mt-3">
+                      {cloneState === 'idle' ? 'Click to start recording' : 'Recording... Click to stop'}
+                    </p>
+                    {cloneError && (
+                      <p className="text-xs text-[var(--danger)] mt-2 text-center">{cloneError}</p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={trainClonedVoice} className="space-y-4">
+                  <div className="p-3 rounded-xl bg-[var(--emerald-soft)] text-[var(--emerald)] text-xs font-medium">
+                    Voice sample captured and ready to save.
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#B7BFD9] mb-1.5">Velocity / Tempo</label>
-                    <select value={personaSpeed} onChange={(e) => setPersonaSpeed(e.target.value)} className="w-full bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-lg p-2.5 text-sm font-medium text-white focus:ring-2 focus:ring-[#3186FF]/50 outline-none appearance-none cursor-pointer">
-                      {TEMPO_OPTIONS.map(opt => (
-                        <option key={opt.value} value={opt.value}>{opt.label}</option>
-                      ))}
-                    </select>
+                    <label
+                      htmlFor="clone-voice-name"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    >
+                      Voice Name
+                    </label>
+                    <input
+                      id="clone-voice-name"
+                      type="text"
+                      required
+                      value={cloneName}
+                      onChange={(e) => setCloneName(e.target.value)}
+                      placeholder="e.g., Studio Narrator"
+                      className="studio-input w-full rounded-lg p-2.5 text-sm"
+                      disabled={cloneState === 'training'}
+                    />
+                  </div>
+                  <div className="flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setCloneState('idle')}
+                      className="studio-btn-secondary h-10 px-4 text-sm"
+                      disabled={cloneState === 'training'}
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      <span>Retake</span>
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!cloneName.trim() || cloneState === 'training'}
+                      className="studio-btn-primary flex-1 h-10 text-sm"
+                    >
+                      {cloneState === 'training' ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Saving Voice...</span>
+                        </>
+                      ) : (
+                        <span>Save Cloned Voice</span>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Create / Edit Voice Modal */}
+      <AnimatePresence>
+        {showCreateForm && (
+          <motion.div
+            variants={MODAL_BACKDROP_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          >
+            <motion.div
+              variants={MODAL_DIALOG_VARIANTS}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              style={{ transformPerspective: 1000 }}
+              className="studio-panel rounded-2xl p-6 w-full max-w-lg relative"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateForm(false);
+                  resetForms();
+                }}
+                aria-label="Close modal"
+                className="absolute top-4 right-4 p-1 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <h3 className="font-display text-base font-semibold text-[var(--text-primary)] mb-5">
+                {editingPersonaId ? 'Edit Voice Profile' : 'Create Custom Voice'}
+              </h3>
+
+              <form onSubmit={handleSavePersona} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="custom-voice-name"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    >
+                      Voice Name
+                    </label>
+                    <input
+                      id="custom-voice-name"
+                      type="text"
+                      required
+                      value={newPersonaName}
+                      onChange={(e) => setNewPersonaName(e.target.value)}
+                      placeholder="e.g., Documentary Host"
+                      className="studio-input w-full rounded-lg p-2.5 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="custom-voice-base"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    >
+                      Base Voice
+                    </label>
+                    <div className="relative">
+                      <select
+                        id="custom-voice-base"
+                        value={newPersonaBase}
+                        onChange={(e) => setNewPersonaBase(e.target.value as VoiceName)}
+                        className="studio-input w-full rounded-lg py-2.5 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                      >
+                        {DEFAULT_PERSONAS.map(p => (
+                          <option key={p.id} value={p.baseVoice}>
+                            {p.name} ({p.description})
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="custom-voice-emotion"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    >
+                      Default Tone
+                    </label>
+                    <div className="relative">
+                      <select
+                        id="custom-voice-emotion"
+                        value={personaEmotion}
+                        onChange={(e) => setPersonaEmotion(e.target.value)}
+                        className="studio-input w-full rounded-lg py-2.5 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                      >
+                        {EMOTION_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="custom-voice-tempo"
+                      className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                    >
+                      Default Pace
+                    </label>
+                    <div className="relative">
+                      <select
+                        id="custom-voice-tempo"
+                        value={personaSpeed}
+                        onChange={(e) => setPersonaSpeed(e.target.value)}
+                        className="studio-input w-full rounded-lg py-2.5 pl-3 pr-9 text-sm appearance-none cursor-pointer"
+                      >
+                        {TEMPO_OPTIONS.map(opt => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-[var(--text-muted)] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                    </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#B7BFD9] mb-1.5">Custom Prompt (Optional)</label>
-                  <textarea value={personaExtra} onChange={(e) => setPersonaExtra(e.target.value)} placeholder="e.g., speak with a thick Scottish accent" className="w-full h-20 bg-[#121317] border border-[rgba(230,234,240,0.1)] rounded-lg p-3 text-sm font-medium text-white placeholder-[#B7BFD9]/40 focus:ring-2 focus:ring-[#3186FF]/50 outline-none resize-none" />
+                  <label
+                    htmlFor="custom-voice-extra"
+                    className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+                  >
+                    Delivery Instructions (Optional)
+                  </label>
+                  <textarea
+                    id="custom-voice-extra"
+                    value={personaExtra}
+                    onChange={(e) => setPersonaExtra(e.target.value)}
+                    placeholder="e.g., speak warmly like a radio storyteller"
+                    className="studio-input w-full h-20 rounded-lg p-3 text-sm resize-none"
+                  />
                 </div>
-              </div>
 
-              <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => { setShowCreateForm(false); resetForms(); }} className="flex-1 py-3 px-4 bg-[rgba(230,234,240,0.06)] text-[#E6EAF0] rounded-full font-semibold hover:bg-[#2F3034] transition-colors">Cancel</button>
-                <button type="submit" disabled={!newPersonaName.trim()} className="flex-1 py-3 px-4 bg-[#E6EAF0] text-[#121317] rounded-full font-bold hover:bg-white disabled:opacity-50 transition-colors">Apply Vector</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCreateForm(false);
+                      resetForms();
+                    }}
+                    className="studio-btn-secondary flex-1 h-10 text-sm"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!newPersonaName.trim()}
+                    className="studio-btn-primary flex-1 h-10 text-sm"
+                  >
+                    Save Voice
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };
