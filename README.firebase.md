@@ -1,10 +1,7 @@
-# SpeechOS - Development Environment (speechos-dev)
+# Speech OS Firebase Authentication
 
-Development omgeving voor **SpeechOS** (speech-tool.jamaldrenthe.com).
-
-- **Eigenaar:** info@jamaldrenthe.com
-- **Firebase Project Dev:** `speechos-dev`
-- **Firebase Project Prod:** `speechos-prod`
-- **Domein:** [speech-tool.jamaldrenthe.com](https://speech-tool.jamaldrenthe.com)
-- **GitHub Repository:** [https://github.com/JamalDrenthe/speech-tool.git](https://github.com/JamalDrenthe/speech-tool.git)
-- **Admin Toegang:** Volledige Firestore beheerderstoegang voor `info@jamaldrenthe.com`.
+- Firebase-project: `speech-os` (Spark), webapp: Speech OS Web.
+- Productie: https://speech.jamaldrenthe.com op Cloudflare Pages.
+- Zet `VITE_FIREBASE_API_KEY` in de Cloudflare Pages-buildomgeving op de publieke webconfiguratiesleutel van deze Firebase-webapp. Een nieuwe build is nodig na een wijziging.
+- De Pages Function en de Express-server accepteren uitsluitend Firebase ID-tokens voor `speech-os`. De Gemini-sleutel blijft uitsluitend server-side.
+- De bestaande Firebase CLI-aliassen zijn niet aangepast. Deze login-rollout vereist geen Firebase Hosting, Firestore of Storage-deployment.
