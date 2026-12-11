@@ -216,3 +216,37 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The same compact navigation on the landing page and in the studio. */
+.sp-top { position: relative; z-index: 40; }
+.studio-header-action {
+  display: inline-grid; place-items: center; flex: none;
+  width: 44px; height: 44px; border-radius: 10px;
+  color: var(--text-secondary); background: var(--bg-elevated);
+  border: 1px solid var(--border-strong); cursor: pointer;
+}
+.studio-header-action:hover, .studio-header-action[aria-expanded="true"] { color: var(--text-primary); border-color: var(--accent-hover); }
+.studio-header-action:focus-visible, .studio-site-menu-panel :focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
+.studio-site-menu { position: relative; flex: none; }
+.studio-site-menu-panel {
+  display: grid; position: absolute; z-index: 50; inset-inline-end: 0; top: calc(100% + 9px);
+  width: min(17rem, 100vw - 32px); padding: 6px; border-radius: 13px;
+  background: var(--bg-surface); color: var(--text-primary); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-panel); font-size: .9rem;
+}
+.studio-site-menu-account { display: grid; gap: 3px; padding: 10px; border-bottom: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.studio-site-menu-account span { color: var(--text-muted); font-size: .8rem; }
+.studio-site-menu-panel > a, .studio-site-menu-panel > button {
+  display: flex; align-items: center; justify-content: flex-start;
+  width: 100%; min-height: 44px; padding: 8px 10px; border-radius: 8px;
+  background: transparent; text-align: start; text-decoration: none; font-weight: 600;
+}
+.studio-site-menu-panel > a:hover, .studio-site-menu-panel > button:hover { background: var(--accent-soft); }
+.studio-voice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr)); gap: 10px; }
+.studio-voice-name { padding-inline-end: 19px; overflow-wrap: anywhere; }
+.studio-voice-name-custom { padding-inline-end: 37px; }
+.studio-voice-description { overflow-wrap: anywhere; white-space: normal; }
+@media (max-width: 500px) {
+  .studio-voice-card { gap: 7px; padding: 9px; }
+  .studio-voice-avatar { width: 27px; height: 27px; }
+}

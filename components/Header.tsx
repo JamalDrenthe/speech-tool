@@ -1,14 +1,18 @@
 import React from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { motion, AnimatePresence, useScroll, useSpring } from 'framer-motion';
+import SiteMenu from './SiteMenu';
 import { SPRING_SNAPPY } from '../utils/motionPresets';
 
 interface HeaderProps {
   theme: 'dark' | 'light';
   onToggleTheme: () => void;
+  accountEmail: string | null;
+  onLogout: () => void;
+  onManageRequests?: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme }) => {
+const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onLogout, onManageRequests }) => {
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 280,
@@ -18,10 +22,10 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme }) => {
 
   return (
     <header
-      className="sticky top-0 z-40 border-b border-[var(--border-subtle)] backdrop-blur-md relative"
+      className="sticky top-0 z-40 border-b border-[var(--border-subtle)] backdrop-blur-md"
       style={{ backgroundColor: 'var(--header-bg)' }}
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-8">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
         <motion.a
           href="#top"
           whileHover={{ scale: 1.02 }}
@@ -51,9 +55,9 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme }) => {
             whileHover={{ y: -1 }}
             whileTap={{ scale: 0.95 }}
             transition={SPRING_SNAPPY}
-            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-            className="studio-btn-secondary h-9 px-3 text-xs font-medium whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            aria-label={theme === 'dark' ? 'Licht thema' : 'Donker thema'}
+            title={theme === 'dark' ? 'Licht thema' : 'Donker thema'}
+            className="studio-header-action"
           >
             <AnimatePresence mode="wait" initial={false}>
               {theme === 'dark' ? (
@@ -66,7 +70,7 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme }) => {
                   className="inline-flex items-center gap-1.5"
                 >
                   <Sun className="w-4 h-4 text-[var(--text-muted)]" />
-                  <span className="hidden sm:inline">Light</span>
+
                 </motion.span>
               ) : (
                 <motion.span
@@ -78,11 +82,16 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme }) => {
                   className="inline-flex items-center gap-1.5"
                 >
                   <Moon className="w-4 h-4 text-[var(--text-muted)]" />
-                  <span className="hidden sm:inline">Dark</span>
+
                 </motion.span>
               )}
             </AnimatePresence>
           </motion.button>
+          <SiteMenu email={accountEmail} isAdmin={Boolean(onManageRequests)}>
+            <a href="/prijzen/">Prijzen</a>
+            {onManageRequests && <button type="button" onClick={onManageRequests}>Aanvragen beheren</button>}
+            <button type="button" onClick={onLogout}>Uitloggen</button>
+          </SiteMenu>
         </div>
       </div>
 
