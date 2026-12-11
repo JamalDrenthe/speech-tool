@@ -1,9 +1,12 @@
+import { auth } from './firebase';
 import { VoicePersona, DialogueTurn, TranscribeOptions } from "../types";
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
+  const token = await auth?.currentUser?.getIdToken();
+  if (!token) throw new Error('Log in om de studio te gebruiken.');
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
 
