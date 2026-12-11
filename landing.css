@@ -57,3 +57,6 @@
 .sp-plan li svg { flex:none; margin-top:3px; color:var(--accent-hover); }
 .sp-plan .sp-button { margin-top:10px; }
 @media(max-width:760px){.sp-hero{grid-template-columns:1fr}.sp-grid{grid-template-columns:1fr}.sp-wave{height:42px}.sp-intro h1 br{display:none}.sp-intro h1 span{display:block}}
+
+.sp-google { margin-top:14px; display:grid; gap:7px; }
+.sp-google small { color:var(--text-secondary); line-height:1.45; }

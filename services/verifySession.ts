@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { firebaseProject, ownerEmail, accessCollection } from './speechAccess.ts';
+import { firebaseProject, ownerEmail, accessCollection, allowsLogin } from './speechAccess.ts';
 
 const keys = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 export type AccessDecision = 200 | 401 | 403 | 503;
@@ -25,7 +25,8 @@ export async function studioAccess(header: string | null | undefined): Promise<A
     return 401;
   }
   if (!payload.sub || payload.sub.length > 128) return 401;
-  if (payload.email_verified !== true || typeof payload.email !== 'string') return 403;
+  const firebase = payload.firebase as { sign_in_provider?: unknown } | undefined;
+  if (payload.email_verified !== true || !allowsLogin(payload.email, firebase?.sign_in_provider)) return 403;
   if (payload.email === ownerEmail) return 200;
   try {
     const uid = encodeURIComponent(payload.sub);
