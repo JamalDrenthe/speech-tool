@@ -5,31 +5,12 @@ const MISSING_KEY_ERROR_MESSAGE = "The server is missing its Gemini API key.";
 
 let cachedKey = '';
 let cachedAi: GoogleGenAI | null = null;
-let cachedTtsAi: GoogleGenAI | null = null;
-
-const getAiClients = (apiKey: string): { ai: GoogleGenAI; ttsAi: GoogleGenAI } => {
-  if (!cachedAi || !cachedTtsAi || apiKey !== cachedKey) {
+const getAiClient = (apiKey: string): GoogleGenAI => {
+  if (!cachedAi || apiKey !== cachedKey) {
     cachedKey = apiKey;
-    cachedAi = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-    // speechMetadata and speechConfig require v1beta (SDK 3.0+ defaults to v1).
-    cachedTtsAi = new GoogleGenAI({
-      apiKey,
-      apiVersion: 'v1beta',
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    cachedAi = new GoogleGenAI({ apiKey, apiVersion: 'v1beta' });
   }
-  return { ai: cachedAi, ttsAi: cachedTtsAi };
+  return cachedAi;
 };
 
 const GEMINI_SUPPORTED_VOICES: Record<string, string> = {
@@ -107,7 +88,7 @@ async function singleSpeech(body: unknown, key: string): Promise<Response> {
     return Response.json({ error: MISSING_KEY_ERROR_MESSAGE }, { status: 500 });
   }
 
-  const { ttsAi } = getAiClients(key);
+  const ai = getAiClient(key);
 
   const styleInstructions: string[] = [];
   if (persona?.stylePrompt) styleInstructions.push(persona.stylePrompt);
@@ -120,7 +101,7 @@ async function singleSpeech(body: unknown, key: string): Promise<Response> {
   const combinedStyle = styleInstructions.join(', ');
 
   try {
-    const response = await ttsAi.models.generateContent({
+    const response = await ai.models.generateContent({
       model: 'gemini-3.8-flash-lite-tts',
       contents: [
         {
@@ -177,7 +158,7 @@ async function dialogueSpeech(body: unknown, key: string): Promise<Response> {
     return Response.json({ error: MISSING_KEY_ERROR_MESSAGE }, { status: 500 });
   }
 
-  const { ttsAi } = getAiClients(key);
+  const ai = getAiClient(key);
 
   try {
     const parts = turns.map((turn) => {
@@ -204,7 +185,7 @@ async function dialogueSpeech(body: unknown, key: string): Promise<Response> {
       };
     });
 
-    const response = await ttsAi.models.generateContent({
+    const response = await ai.models.generateContent({
       model: 'gemini-3.8-flash-tts',
       contents: [
         {
@@ -267,7 +248,7 @@ async function transcribeMedia(body: unknown, key: string): Promise<Response> {
     return Response.json({ error: MISSING_KEY_ERROR_MESSAGE }, { status: 500 });
   }
 
-  const { ai } = getAiClients(key);
+  const ai = getAiClient(key);
 
   const mode = options?.mode || 'verbatim';
   const includeTimestamps = options?.timestamps !== false;
