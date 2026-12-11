@@ -1,3 +1,4 @@
+import type { ProjectDraft } from '../services/projectHistory';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -32,7 +33,11 @@ interface ControlPanelProps {
   onGenerateBatch: (queue: BatchItem[]) => void;
   onTranscribe?: (file: File, options?: TranscribeOptions) => Promise<string>;
   isLoading: boolean;
-  requestedMode?: { mode: AppMode; nonce: number };
+  requestedMode?: { mode: AppMode; nonce: number; draft?: ProjectDraft; fresh?: boolean };
+  accountUid: string;
+  editorActive: boolean;
+  preferredLanguage?: 'auto'|'nl'|'en';
+  onSaveDraft: (draft: ProjectDraft) => Promise<boolean>;
 }
 
 export const SOUND_FX_PILLS = [
@@ -104,19 +109,18 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onGenerateBatch,
   onTranscribe,
   isLoading,
-  requestedMode
+  requestedMode, accountUid, editorActive, preferredLanguage, onSaveDraft
 }) => {
+  const editorVisible = useRef(editorActive);
   const [mode, setMode] = useState<AppMode>('single');
   const [swapRotationCount, setSwapRotationCount] = useState(0);
 
-  useEffect(() => {
-    if (requestedMode?.mode) {
-      setMode(requestedMode.mode);
-    }
-  }, [requestedMode]);
-
+  const key = (part:string)=>'speechos:'+accountUid+':'+part;
+  const getLocal = (part:string)=>{try {return localStorage.getItem(key(part));}catch{return null;}};
+  const setLocal = (part:string,value:string)=>{try {localStorage.setItem(key(part),value);}catch{/* Browser storage disabled. */}};
+  const [draftFeedback,setDraftFeedback] = useState('');
   const [personas, setPersonas] = useState<VoicePersona[]>(() => {
-    const savedApp = localStorage.getItem('appPersonas');
+    const savedApp = getLocal('personas');
     if (savedApp) {
       try {
         const parsed: VoicePersona[] = JSON.parse(savedApp);
@@ -131,7 +135,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       }
     }
 
-    const savedCustom = localStorage.getItem('customPersonas');
+    const savedCustom = getLocal('customPersonas');
     if (savedCustom) {
       try {
         return [...DEFAULT_PERSONAS, ...JSON.parse(savedCustom)];
@@ -144,7 +148,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
   // Single Speaker State
   const [text, setText] = useState('Welcome to Speech Tool. Write or paste your script here to generate studio-grade speech.');
-  const [selectedPersonaId, setSelectedPersonaId] = useState<string>(DEFAULT_PERSONAS[0].id);
+  const [selectedPersonaId, setSelectedPersonaId] = useState<string>(() => getLocal('voicePreference') || DEFAULT_PERSONAS[0].id);
   const [activeEmotion, setActiveEmotion] = useState('Neutral');
   const [activeTempo, setActiveTempo] = useState('Normal');
   const singleTextareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -163,7 +167,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
   // Saved Scenes State
   const [savedScenes, setSavedScenes] = useState<SavedScene[]>(() => {
-    const saved = localStorage.getItem('savedScenes');
+    const saved = getLocal('scenes');
     if (!saved) return [];
     try {
       return JSON.parse(saved);
@@ -242,12 +246,33 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<BlobPart[]>([]);
 
+  useEffect(() => { setLocal('personas',JSON.stringify(personas)); }, [personas,accountUid]);
+  useEffect(() => { setLocal('voicePreference',selectedPersonaId); }, [selectedPersonaId,accountUid]);
+  useEffect(() => { if (preferredLanguage) setTranscribeLanguage(preferredLanguage); },[preferredLanguage]);
   useEffect(() => {
-    localStorage.setItem('appPersonas', JSON.stringify(personas));
-  }, [personas]);
+    if (!requestedMode) return;
+    setMode(requestedMode.mode);
+    setDraftFeedback('');
+    const draft=requestedMode.draft;
+    if (draft?.mode==='single') {
+      setText(draft.text); setSelectedPersonaId(draft.voiceId); setActiveEmotion(draft.emotion); setActiveTempo(draft.tempo);
+    } else if (draft?.mode==='dialogue') {
+      setDialogueTurns(draft.turns); setChar1Id(draft.firstVoiceId); setChar2Id(draft.secondVoiceId);
+    } else if (requestedMode.fresh) {
+      if (requestedMode.mode==='single') setText('');
+      if (requestedMode.mode==='dialogue') setDialogueTurns([
+        {id:crypto.randomUUID(),speaker:1,text:'',emotion:'Neutral',tempo:'Normal'},
+        {id:crypto.randomUUID(),speaker:2,text:'',emotion:'Neutral',tempo:'Normal'},
+      ]);
+      if (requestedMode.mode==='transcribe') {
+        setSelectedFile(null);setRecordedFile(null);setTranscription('');setTranscribeError('');
+        setTranscribeRecordState('idle');setTranscribeInputMode('upload');
+      }
+    }
+  },[requestedMode]);
 
   useEffect(() => {
-    localStorage.setItem('savedScenes', JSON.stringify(savedScenes));
+    setLocal('scenes',JSON.stringify(savedScenes));
   }, [savedScenes]);
 
   // Close open modals on Escape
@@ -269,6 +294,16 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
   }, [showSaveSceneModal, showLoadSceneModal, showTemplateModal, showCloneForm, showCreateForm]);
+
+  async function saveCurrentDraft() {
+    const draft: ProjectDraft = mode==='single'
+      ? {mode:'single',text,voiceId:selectedPersonaId,emotion:activeEmotion,tempo:activeTempo}
+      : {mode:'dialogue',turns:dialogueTurns.filter(t=>t.text.trim()),firstVoiceId:char1Id,secondVoiceId:char2Id};
+    if (draft.mode==='single' ? !draft.text.trim() : draft.turns.length===0) {
+      setDraftFeedback('Voeg eerst tekst toe aan je concept.');return;
+    }
+    setDraftFeedback(await onSaveDraft(draft) ? 'Concept opgeslagen in je geschiedenis.' : 'Opslaan is niet gelukt.');
+  }
 
   // --- Generation & Transcription ---
   const handleGenerate = () => {
@@ -354,7 +389,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const startTranscribeRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      if (!editorVisible.current) { stream.getTracks().forEach(track=>track.stop()); return; }
+      let mediaRecorder: MediaRecorder;
+      try {mediaRecorder = new MediaRecorder(stream);}
+      catch (error) {stream.getTracks().forEach(track=>track.stop());throw error;}
       transcribeRecorderRef.current = mediaRecorder;
       transcribeChunksRef.current = [];
 
@@ -714,7 +752,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     setCloneError('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      if (!editorVisible.current) { stream.getTracks().forEach(track=>track.stop()); return; }
+      let mediaRecorder: MediaRecorder;
+      try {mediaRecorder = new MediaRecorder(stream);}
+      catch (error) {stream.getTracks().forEach(track=>track.stop());throw error;}
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
 
@@ -740,6 +781,21 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       mediaRecorderRef.current.stop();
     }
   };
+
+  useEffect(()=>{
+    editorVisible.current=editorActive;
+    if (!editorActive) return;
+    return ()=>{
+      editorVisible.current=false;
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);recordingTimerRef.current=null;
+      }
+      for(const recorder of [transcribeRecorderRef.current,mediaRecorderRef.current]){
+        if (recorder && recorder.state!=='inactive') recorder.stop();
+        recorder?.stream.getTracks().forEach(track=>track.stop());
+      }
+    };
+  },[editorActive]);
 
   const trainClonedVoice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -776,6 +832,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
 
   return (
     <div className="studio-panel rounded-2xl p-5 sm:p-6">
+      {(mode==='single' || mode==='dialogue') && <div className="workspace-draft-action">
+        <button type="button" className="workspace-link" onClick={()=>void saveCurrentDraft()}>Concept opslaan</button>
+        <span role="status">{draftFeedback}</span>
+      </div>}
       {/* Segmented Mode Navigation */}
       <div
         role="tablist"

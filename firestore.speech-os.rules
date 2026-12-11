@@ -13,6 +13,24 @@ service cloud.firestore {
     function own(uid) {
       return verified() && request.auth.uid == uid;
     }
+    match /speechProfiles/{uid} {
+      function profileOwner() {
+        return request.auth != null && request.auth.uid == uid &&
+          (request.auth.token.firebase.sign_in_provider == 'password' || verified());
+      }
+      function validProfile() {
+        let p = request.resource.data;
+        return p.keys().hasOnly(['name','company','purpose','language','updatedAt']) &&
+          p.name is string && p.name.size() > 0 && p.name.size() <= 100 &&
+          p.company is string && p.company.size() <= 120 &&
+          p.purpose in ['Voice-over','Dialoog','Transcriptie','Een combinatie','Ik oriënteer me'] &&
+          p.language in ['auto','nl','en'] && p.updatedAt == request.time;
+      }
+      allow get: if profileOwner() || (admin() &&
+        exists(/databases/$(database)/documents/studioAccess/$(uid)));
+      allow create, update: if profileOwner() && validProfile();
+      allow delete: if profileOwner();
+    }
     match /studioAccess/{uid} {
       allow get: if own(uid) || admin();
       allow list: if admin() && request.query.limit <= 50;
