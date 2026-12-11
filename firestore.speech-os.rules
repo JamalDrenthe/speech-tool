@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function admin() {
+      return verified() && request.auth.token.email == 'info@jamaldrenthe.com';
+    }
+    function own(uid) {
+      return verified() && request.auth.uid == uid;
+    }
+    match /studioAccess/{uid} {
+      allow get: if own(uid) || admin();
+      allow list: if admin() && request.query.limit <= 50;
+      allow create: if own(uid) &&
+        request.resource.data.keys().hasOnly(['email','status','createdAt']) &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdAt == request.time;
+      allow update: if admin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt','reviewedBy']) &&
+        request.resource.data.status in ['approved','rejected'] &&
+        request.resource.data.reviewedAt == request.time &&
+        request.resource.data.reviewedBy == request.auth.uid;
+    }
+  }
+}

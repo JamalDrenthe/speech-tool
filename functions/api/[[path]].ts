@@ -1,4 +1,4 @@
-import { hasSession } from '../../services/verifySession';
+import { studioAccess, accessErrors } from '../../services/verifySession';
 import { speechRoutes } from '../../services/speechApi';
 
 type Context = { request: Request; env: { GEMINI_API_KEY?: string } };
@@ -9,9 +9,8 @@ export async function onRequestPost({ request, env }: Context): Promise<Response
     return Response.json({ error: 'Unknown API route.' }, { status: 404 });
   }
 
-  if (!(await hasSession(request.headers.get('authorization')))) {
-    return Response.json({ error: 'Login required.' }, { status: 401 });
-  }
+  const access = await studioAccess(request.headers.get('authorization'));
+  if (access !== 200) return Response.json({ error: accessErrors[access] }, { status: access });
 
   let body: unknown;
   try {
