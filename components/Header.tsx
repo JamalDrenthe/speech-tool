@@ -22,16 +22,16 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onL
 
   return (
     <header
-      className="sticky top-0 z-40 border-b border-[var(--border-subtle)] backdrop-blur-md"
+      className="studio-header"
       style={{ backgroundColor: 'var(--header-bg)' }}
     >
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+      <div className="studio-header-inner">
         <motion.a
           href="#top"
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
           transition={SPRING_SNAPPY}
-          className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md"
+          className="studio-header-brand"
         >
           <img
             src="/speech-brand-dark.png"
@@ -48,7 +48,7 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onL
           </span>
         </motion.a>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="studio-header-controls">
           <motion.button
             type="button"
             onClick={onToggleTheme}
@@ -98,7 +98,7 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onL
       {/* Scroll progress indicator */}
       <motion.div
         aria-hidden="true"
-        className="absolute bottom-0 left-0 right-0 h-[2px] bg-gradient-to-r from-[var(--accent)] via-[var(--accent-hover)] to-[var(--emerald)] origin-left pointer-events-none"
+        className="studio-header-progress"
         style={{ scaleX }}
       />
     </header>
