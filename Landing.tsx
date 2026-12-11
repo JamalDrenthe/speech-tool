@@ -1,15 +1,15 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ArrowRight, AudioLines, Captions, Check, Clock, Mic, Moon, ShieldCheck, Sun, Users } from 'lucide-react';
-import { createUserWithEmailAndPassword, onIdTokenChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
+import { ArrowRight, AudioLines, Captions, Check, Clock, LogIn, Mic, Moon, ShieldCheck, Sun, Users } from 'lucide-react';
+import { createUserWithEmailAndPassword, GoogleAuthProvider, onIdTokenChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './services/firebase';
-import { accessCollection, ownerEmail, type AccessStatus } from './services/speechAccess';
+import { accessCollection, allowsLogin, ownerEmail, type AccessStatus } from './services/speechAccess';
 import AccessAdmin from './components/AccessAdmin';
 import './landing.css';
 
 const Studio = lazy(() => import('./App'));
 type Mode = 'Inloggen' | 'Registreren' | 'Wachtwoord herstellen';
-type Gate = 'checking' | 'verify' | 'pending' | 'approved' | 'rejected' | 'admin' | 'error';
+type Gate = 'checking' | 'verify' | 'pending' | 'approved' | 'rejected' | 'admin' | 'unsupported' | 'error';
 const modes: Mode[] = ['Inloggen', 'Registreren', 'Wachtwoord herstellen'];
 const features = [
   { icon: Mic, title: 'Voice-over', text: 'Zet een script of losse tekst om in gesproken audio. Kies een stem die past bij je video, uitleg of concept.' },
@@ -46,6 +46,7 @@ export default function Landing() {
 
   useEffect(() => auth ? onIdTokenChanged(auth, next => {
     setUser(next);
+    setGate('checking');
     setLoaded(true);
     setRetry(x => x + 1);
   }) : undefined, []);
@@ -55,11 +56,14 @@ export default function Landing() {
     let active = true;
     const set = (next: Gate) => { if (active) setGate(next); };
     if (!user || !db) return;
-    if (!user.emailVerified || !user.email) { set('verify'); return; }
-    if (user.email === ownerEmail) { set('admin'); return; }
     set('checking');
     const ref = doc(db, accessCollection, user.uid);
     void (async () => {
+      const token = await user.getIdTokenResult();
+      if (!active) return;
+      if (!allowsLogin(user.email, token.signInProvider)) { set('unsupported'); return; }
+      if (!user.emailVerified || !user.email) { set('verify'); return; }
+      if (user.email === ownerEmail) { set('admin'); return; }
       const current = await getDocFromServer(ref);
       if (!current.exists() && active) {
         await runTransaction(db, async tx => {
@@ -109,6 +113,27 @@ export default function Landing() {
     } finally { setBusy(false); }
   }
 
+  async function googleLogin() {
+    if (!auth || busy) return;
+    setBusy(true); setMessage('');
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+      const result = await signInWithPopup(auth, provider);
+      if (!allowsLogin(result.user.email, 'google.com')) {
+        await signOut(auth);
+        setMessage('Dit Google-account is niet toegelaten. Gebruik je e-mailadres en wachtwoord.');
+      }
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        setMessage(code === 'auth/popup-blocked'
+          ? 'Je browser blokkeert het Google-venster. Sta pop-ups toe en probeer opnieuw.'
+          : 'Google-inloggen is niet gelukt. Probeer het opnieuw of gebruik je e-mailadres en wachtwoord.');
+      }
+    } finally { setBusy(false); }
+  }
+
   async function verifyEmail(resend: boolean) {
     if (!user || busy) return;
     setBusy(true); setMessage('');
@@ -128,7 +153,7 @@ export default function Landing() {
     <div className="sp-session">
       <span>{user.email}</span>
       <a href="/prijzen">Prijzen</a>
-      {gate === 'admin' && <button onClick={() => setAdminPanel(true)}>Aanvragen beheren</button>}
+      {gate === 'admin' && <><span>Beheerder · geen SpeechOS-limiet</span><button onClick={() => setAdminPanel(true)}>Aanvragen beheren</button></>}
       <button onClick={logout}>Uitloggen</button>
     </div>
     <Suspense fallback={<div className="sp-session" role="status">Studio laden…</div>}><Studio theme={theme} toggleTheme={toggleTheme} /></Suspense>
@@ -179,15 +204,16 @@ export default function Landing() {
           <span className="sp-eyebrow"><ShieldCheck size={17} /> Toegang op aanvraag</span>
           {!loaded || (user && gate === 'checking') ? <h2 id="access-title" role="status">Toegang controleren…</h2> :
             user ? <>
-              <h2 id="access-title">{gate === 'verify' ? 'Bevestig je e-mailadres' : gate === 'pending' ? 'Wacht op goedkeuring' : gate === 'rejected' ? 'Geen toegang tot de studio' : 'Toegang niet gecontroleerd'}</h2>
+              <h2 id="access-title">{gate === 'verify' ? 'Bevestig je e-mailadres' : gate === 'pending' ? 'Wacht op goedkeuring' : gate === 'rejected' ? 'Geen toegang tot de studio' : gate === 'unsupported' ? 'Deze inlogmethode is niet toegestaan' : 'Toegang niet gecontroleerd'}</h2>
               <p>{gate === 'verify' ? 'Open de link in je mailbox. Bevestig daarna hieronder om je aanvraag af te ronden.' :
                 gate === 'pending' ? 'Je aanvraag staat bij de beheerder. Na goedkeuring krijg je toegang tot de studio.' :
                 gate === 'rejected' ? 'Je aanvraag is niet goedgekeurd of je toegang is ingetrokken.' :
+                gate === 'unsupported' ? 'Log uit en gebruik je e-mailadres en wachtwoord.' :
                 'We konden je aanvraag niet ophalen. Probeer opnieuw.'}</p>
               {gate === 'verify' ? <div className="sp-actions">
                 <button className="sp-button sp-primary" disabled={busy} onClick={() => void verifyEmail(false)}>Ik heb mijn e-mail bevestigd</button>
                 <button className="sp-button sp-secondary" disabled={busy} onClick={() => void verifyEmail(true)}>Mail opnieuw sturen</button>
-              </div> : <button className="sp-button sp-secondary" onClick={() => setRetry(x => x + 1)}>Status vernieuwen</button>}
+              </div> : gate !== 'unsupported' && <button className="sp-button sp-secondary" onClick={() => setRetry(x => x + 1)}>Status vernieuwen</button>}
             </> : <>
               <h2 id="access-title">{mode}</h2>
               <p>{mode === 'Registreren' ? 'Bevestig je e-mailadres. Daarna beslist de beheerder over toegang.' : mode === 'Inloggen' ? 'Log in om je aanvraag te bekijken of de studio te openen.' : 'Ontvang een link om je wachtwoord opnieuw in te stellen.'}</p>
@@ -196,6 +222,12 @@ export default function Landing() {
                 {mode !== 'Wachtwoord herstellen' && <label>Wachtwoord<input name="password" type="password" required minLength={mode === 'Registreren' ? 8 : undefined} autoComplete={mode === 'Registreren' ? 'new-password' : 'current-password'} /></label>}
                 <button className="sp-button sp-primary sp-submit" disabled={!auth || busy}>{busy ? 'Even geduld…' : mode === 'Wachtwoord herstellen' ? 'Stuur herstellink' : mode}<ArrowRight size={17} /></button>
               </form>
+              {mode === 'Inloggen' && <div className="sp-google">
+                <button className="sp-button sp-secondary" type="button" disabled={!auth || busy} onClick={() => void googleLogin()}>
+                  <LogIn size={17} /> Inloggen met Google
+                </button>
+                <small>Alleen voor beheer en het vaste testaccount. Andere gebruikers loggen in met e-mail en wachtwoord.</small>
+              </div>}
               <nav className="sp-form-links" aria-label="Accountacties">{modes.filter(m => m !== mode).map(m => <button key={m} disabled={busy} onClick={() => switchMode(m)}>{m}</button>)}</nav>
             </>}
           <div className="sp-notice" role="status">{message || (!auth && 'Inloggen is niet beschikbaar.') || (gate === 'pending' && user ? <><Clock size={17} /> Aanvraag ontvangen</> : '')}</div>
