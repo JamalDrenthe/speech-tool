@@ -59,3 +59,13 @@
 
 .sp-google { margin-top:14px; display:grid; gap:7px; }
 .sp-google small { color:var(--text-secondary); line-height:1.45; }
+.sp-public-hero { grid-template-columns: minmax(0, 1fr); }
+.sp-public-hero h1 { max-width: 22ch; }
+.sp-auth-page { max-width: 580px; margin-inline: auto; padding-block: clamp(26px,6vw,76px); }
+.sp-form select { width:100%; min-height:46px; border:1px solid var(--border-strong); border-radius:9px; background:var(--bg-input); color:var(--text-primary); padding:10px 12px; font-size:1rem; }
+.sp-optional { display:inline; color:var(--text-muted); font-weight:400; }
+.sp-form-links a { align-self:center; color:var(--accent-hover); font-weight:650; text-decoration:underline; padding-block:10px; }
+.sp-request-profile { margin-top:8px; padding:8px; border-radius:8px; border:1px solid var(--border-subtle); }
+.sp-request-profile dl { display:grid; grid-template-columns:auto 1fr; gap:4px 10px; font-size:.86rem; }
+.sp-request-profile dt { color:var(--text-muted); }
+.sp-request-profile dd { margin:0; }

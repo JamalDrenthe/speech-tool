@@ -8,6 +8,10 @@ import {
 } from 'framer-motion';
 import ControlPanel from './components/ControlPanel';
 import Header from './components/Header';
+import WorkspaceDashboard, { type WorkspaceView } from './components/WorkspaceDashboard';
+import { boundedArtifactBytes, recentProjects, writeProject, type Project, type ProjectDraft } from './services/projectHistory';
+import { readProfile, saveProfile, type WorkspaceProfile } from './services/workspaceProfile';
+import './workspace.css';
 import StaticWaveform from './components/StaticWaveform';
 import TiltCard from './components/TiltCard';
 import { generateSpeech, generateDialogue, transcribeMedia } from './services/geminiService';
@@ -92,10 +96,13 @@ interface StudioProps {
   theme: 'dark' | 'light';
   toggleTheme: () => void;
   accountEmail: string | null;
+  accountUid: string;
+  isTester?: boolean;
+  onResetPassword?: () => Promise<void>;
   onLogout: () => void;
   onManageRequests?: () => void;
 }
-const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout, onManageRequests }) => {
+const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountUid, isTester=false, onResetPassword, onLogout, onManageRequests }) => {
   const [audioState, setAudioState] = useState<AudioState>({
     buffer: null,
     isPlaying: false,
@@ -113,7 +120,52 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [recentTakes, setRecentTakes] = useState<RecentTake[]>([]);
   const [activeTakeId, setActiveTakeId] = useState<string | null>(null);
-  const [requestedMode, setRequestedMode] = useState<{ mode: StudioMode; nonce: number } | undefined>(undefined);
+  const [requestedMode, setRequestedMode] = useState<{ mode: StudioMode; nonce: number; draft?: ProjectDraft } | undefined>(undefined);
+  const [view,setView] = useState<WorkspaceView>('dashboard');
+  const [rows,setRows] = useState<Array<Omit<Project,'sound'|'text'>>>([]);
+  const [historyLoading,setHistoryLoading] = useState(true);
+  const [workspaceNotice,setWorkspaceNotice] = useState('');
+  const [projectRefresh,setProjectRefresh] = useState(0);
+  const [profile,setProfile] = useState<WorkspaceProfile|null>(null);
+  const [profileLoading,setProfileLoading] = useState(true);
+
+  useEffect(()=>{
+    let active=true;
+    recentProjects(accountUid).then(items=>{if(active)setRows(items);},()=>{
+      if(active)setWorkspaceNotice('Geschiedenis is niet beschikbaar in deze browser.');
+    }).finally(()=>{if(active)setHistoryLoading(false);});
+    return ()=>{active=false;};
+  },[accountUid,projectRefresh]);
+  useEffect(()=>{
+    let active=true;
+    readProfile(accountUid).then(value=>{if(active)setProfile(value);},()=>{
+      if(active)setWorkspaceNotice('Je profiel kon niet worden opgehaald.');
+    }).finally(()=>{if(active)setProfileLoading(false);});
+    return ()=>{active=false;};
+  },[accountUid]);
+
+  function go(view: WorkspaceView) {
+    setView(view);
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  async function saveAccountProfile(value: WorkspaceProfile) {
+    await saveProfile(accountUid,value);
+    setProfile(value);
+  }
+  async function saveToHistory(input: Omit<Project,'uid'|'id'|'at'>): Promise<boolean> {
+    try {
+      const row = {...input,uid:accountUid,id:crypto.randomUUID(),at:Date.now()};
+      if (row.sound && row.sound.size > boundedArtifactBytes) {
+        delete row.sound;
+        setWorkspaceNotice('Een groot audiobestand kon niet lokaal worden bewaard. Download het vanuit de editor.');
+      }
+      await writeProject(row);
+      setProjectRefresh(n=>n+1);
+      return true;
+    } catch {setWorkspaceNotice('Lokaal opslaan is niet gelukt. Download belangrijke resultaten vanuit de editor.');return false;}
+  }
+  const saveDraft = (draft: ProjectDraft) => saveToHistory({mode:draft.mode,status:'draft',
+    title:draft.mode==='single'?draft.text.trim().slice(0,65):'Dialoog met '+draft.turns.length+' tekstregels',draft});
 
   const audioContextRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
@@ -218,6 +270,7 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
     const rawBytes = decodeBase64(base64Audio);
     const audioBuffer = await decodeAudioData(rawBytes, audioContextRef.current);
     commitAudioBuffer(audioBuffer, label);
+    return audioBuffer;
   };
 
   const handleGenerateSingle = async (
@@ -231,8 +284,12 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
 
     try {
       const base64Audio = await generateSpeech(text, persona, emotion, tempo);
-      await processAndLoadAudio(base64Audio, `${persona.name} · ${text.slice(0, 28)}`);
+      const audio = await processAndLoadAudio(base64Audio, `${persona.name} · ${text.slice(0, 28)}`);
+      void saveToHistory({mode:'single',status:'done',title:text.trim().slice(0,65),sound:bufferToWav(audio),seconds:audio.duration,
+        draft:{mode:'single',text,voiceId:persona.id,emotion,tempo}});
     } catch (error: unknown) {
+      void saveToHistory({mode:'single',status:'failed',title:text.trim().slice(0,65),
+        draft:{mode:'single',text,voiceId:persona.id,emotion,tempo}});
       const msg = error instanceof Error ? error.message : 'Failed to generate speech';
       setAudioState(prev => ({ ...prev, isLoading: false, error: msg }));
     }
@@ -248,8 +305,12 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
 
     try {
       const base64Audio = await generateDialogue(turns, persona1, persona2);
-      await processAndLoadAudio(base64Audio, `${persona1.name} & ${persona2.name}`);
+      const audio = await processAndLoadAudio(base64Audio, `${persona1.name} & ${persona2.name}`);
+      void saveToHistory({mode:'dialogue',status:'done',title:persona1.name+' & '+persona2.name,sound:bufferToWav(audio),seconds:audio.duration,
+        draft:{mode:'dialogue',turns,firstVoiceId:persona1.id,secondVoiceId:persona2.id}});
     } catch (error: unknown) {
+      void saveToHistory({mode:'dialogue',status:'failed',title:persona1.name+' & '+persona2.name,
+        draft:{mode:'dialogue',turns,firstVoiceId:persona1.id,secondVoiceId:persona2.id}});
       const msg = error instanceof Error ? error.message : 'Failed to generate dialogue';
       setAudioState(prev => ({ ...prev, isLoading: false, error: msg }));
     }
@@ -287,7 +348,9 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
 
       const combinedBuffer = concatAudioBuffers(decodedBuffers, audioContextRef.current);
       commitAudioBuffer(combinedBuffer, `Batch (${queue.length} items)`);
+      void saveToHistory({mode:'batch',status:'done',title:'Batch · '+queue.length+' items',sound:bufferToWav(combinedBuffer),seconds:combinedBuffer.duration});
     } catch (error: unknown) {
+      void saveToHistory({mode:'batch',status:'failed',title:'Batch · '+queue.length+' items'});
       const msg = error instanceof Error ? error.message : 'Failed to process batch queue';
       setAudioState(prev => ({ ...prev, isLoading: false, error: msg }));
     }
@@ -301,8 +364,10 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
           const resultStr = reader.result as string;
           const base64Data = resultStr.split(',')[1];
           const result = await transcribeMedia(base64Data, file.type, options);
+          void saveToHistory({mode:'transcribe',status:'done',title:file.name,text:result});
           resolve(result);
         } catch (err) {
+          void saveToHistory({mode:'transcribe',status:'failed',title:file.name});
           reject(err);
         }
       };
@@ -480,9 +545,10 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
   };
 
 
-  const jumpToStudioMode = (targetMode: StudioMode) => {
-    setRequestedMode({ mode: targetMode, nonce: Date.now() });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+  const jumpToStudioMode = (mode: StudioMode, draft?: ProjectDraft) => {
+    setRequestedMode({ mode, nonce: Date.now(), draft });
+    go('editor');
+    requestAnimationFrame(()=>document.getElementById('editor-heading')?.focus());
   };
 
   return (
@@ -503,9 +569,15 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
           />
         </motion.div>
 
-        <Header theme={theme} onToggleTheme={toggleTheme} accountEmail={accountEmail} onLogout={onLogout} onManageRequests={onManageRequests} />
+        <Header theme={theme} onToggleTheme={toggleTheme} accountEmail={accountEmail} onLogout={onLogout} onManageRequests={onManageRequests}
+          onWorkspace={()=>go('dashboard')} onProfile={()=>go('profile')} onHelp={()=>go('help')} />
+        {view!=='editor' && <WorkspaceDashboard view={view} uid={accountUid} email={accountEmail}
+          admin={Boolean(onManageRequests)} tester={isTester} profile={profile} profileLoading={profileLoading}
+          saveProfile={saveAccountProfile} onResetPassword={onResetPassword} rows={rows} loading={historyLoading} notice={workspaceNotice}
+          onRefresh={()=>setProjectRefresh(x=>x+1)} openEditor={jumpToStudioMode} onManageRequests={onManageRequests} setView={go} />}
 
-        <main className="relative z-10 flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 pb-20">
+        <main hidden={view!=='editor'} className="studio-editor-view relative z-10 flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 pb-20">
+          <div className="workspace-editor-nav"><button className="workspace-link" onClick={()=>go('dashboard')}>← Werkruimte</button></div>
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
@@ -513,7 +585,7 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
             style={{ y: heroTitleY }}
             className="mb-6"
           >
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
+            <h1 id="editor-heading" tabIndex={-1} className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
               Voice Production Studio
             </h1>
             <p className="text-sm text-[var(--text-muted)] mt-1 max-w-2xl">
@@ -562,6 +634,9 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout
                 onTranscribe={handleTranscribe}
                 isLoading={audioState.isLoading}
                 requestedMode={requestedMode}
+                accountUid={accountUid}
+                preferredLanguage={profile?.language}
+                onSaveDraft={saveDraft}
               />
             </motion.div>
 

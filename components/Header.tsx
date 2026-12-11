@@ -10,9 +10,12 @@ interface HeaderProps {
   accountEmail: string | null;
   onLogout: () => void;
   onManageRequests?: () => void;
+  onWorkspace?: () => void;
+  onProfile?: () => void;
+  onHelp?: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onLogout, onManageRequests }) => {
+const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onLogout, onManageRequests, onWorkspace, onProfile, onHelp }) => {
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
     stiffness: 280,
@@ -28,6 +31,7 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onL
       <div className="studio-header-inner">
         <motion.a
           href="#top"
+          onClick={onWorkspace ? e => { e.preventDefault(); onWorkspace(); } : undefined}
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.98 }}
           transition={SPRING_SNAPPY}
@@ -88,6 +92,9 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme, accountEmail, onL
             </AnimatePresence>
           </motion.button>
           <SiteMenu email={accountEmail} isAdmin={Boolean(onManageRequests)}>
+            {onWorkspace && <button type="button" onClick={onWorkspace}>Werkruimte</button>}
+            {onProfile && <button type="button" onClick={onProfile}>Profiel</button>}
+            {onHelp && <button type="button" onClick={onHelp}>Hulp</button>}
             <a href="/prijzen/">Prijzen</a>
             {onManageRequests && <button type="button" onClick={onManageRequests}>Aanvragen beheren</button>}
             <button type="button" onClick={onLogout}>Uitloggen</button>
