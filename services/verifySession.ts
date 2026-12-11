@@ -6,8 +6,8 @@ export async function hasSession(header: string | null | undefined) {
   if (!header?.startsWith('Bearer ')) return false;
   try {
     const { payload } = await jwtVerify(header.slice(7), keys, {
-      issuer: 'https://securetoken.google.com/speechos-dev',
-      audience: 'speechos-dev',
+      issuer: 'https://securetoken.google.com/speech-os',
+      audience: 'speech-os',
       algorithms: ['RS256'],
       requiredClaims: ['exp', 'iat', 'sub', 'auth_time'],
     });
