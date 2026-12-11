@@ -5,6 +5,7 @@ import { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } fr
 import { auth, db } from './services/firebase';
 import { accessCollection, allowsLogin, ownerEmail, type AccessStatus } from './services/speechAccess';
 import AccessAdmin from './components/AccessAdmin';
+import SiteMenu from './components/SiteMenu';
 import './landing.css';
 
 const Studio = lazy(() => import('./App'));
@@ -149,27 +150,27 @@ export default function Landing() {
   }
 
   const logout = () => { setMessage(''); setMode('Inloggen'); setGate('checking'); if (auth) void signOut(auth); };
-  if (!pricing && user && (gate === 'approved' || (gate === 'admin' && !adminPanel))) return <>
-    <div className="sp-session">
-      <span>{user.email}</span>
-      <a href="/prijzen">Prijzen</a>
-      {gate === 'admin' && <><span>Beheerder · geen SpeechOS-limiet</span><button onClick={() => setAdminPanel(true)}>Aanvragen beheren</button></>}
-      <button onClick={logout}>Uitloggen</button>
-    </div>
-    <Suspense fallback={<div className="sp-session" role="status">Studio laden…</div>}><Studio theme={theme} toggleTheme={toggleTheme} /></Suspense>
-  </>;
+  if (!pricing && user && (gate === 'approved' || (gate === 'admin' && !adminPanel))) return (
+    <Suspense fallback={<div className="sp-studio-loading" role="status">Studio laden…</div>}>
+      <Studio theme={theme} toggleTheme={toggleTheme} accountEmail={user.email} onLogout={logout}
+        onManageRequests={gate === 'admin' ? () => setAdminPanel(true) : undefined} />
+    </Suspense>
+  );
 
   return <div id="start" className="sp-site">
     <header className="sp-top"><div className="sp-wrap sp-top-inner">
       <Brand />
-      <nav aria-label="Hoofdnavigatie">
-        {!user && <a href="/#mogelijkheden">Mogelijkheden</a>}
-        <a href="/prijzen" aria-current={pricing ? 'page' : undefined}>Prijzen</a>
-        <button className="sp-icon-button" type="button" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Licht thema' : 'Donker thema'}>
+      <div className="sp-header-controls">
+        <button className="studio-header-action" type="button" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Licht thema' : 'Donker thema'}>
           {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
         </button>
-        {user && <button className="sp-button sp-secondary" onClick={logout}>Uitloggen</button>}
-      </nav>
+        <SiteMenu email={user?.email} isAdmin={gate === 'admin'}>
+          {pricing ? <a href="/">Naar SpeechOS</a> : !user && <a href="/#mogelijkheden">Mogelijkheden</a>}
+          <a href="/prijzen/" aria-current={pricing ? 'page' : undefined}>Prijzen</a>
+          {user && gate === 'admin' && pricing && <a href="/">Aanvragen beheren</a>}
+          {user && <button type="button" onClick={logout}>Uitloggen</button>}
+        </SiteMenu>
+      </div>
     </div></header>
 
     {pricing ? <main className="sp-wrap sp-price">

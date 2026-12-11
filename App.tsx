@@ -88,7 +88,14 @@ const WORKFLOW_CARDS: {
   },
 ];
 
-const App: React.FC<{ theme: 'dark' | 'light'; toggleTheme: () => void }> = ({ theme, toggleTheme }) => {
+interface StudioProps {
+  theme: 'dark' | 'light';
+  toggleTheme: () => void;
+  accountEmail: string | null;
+  onLogout: () => void;
+  onManageRequests?: () => void;
+}
+const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, onLogout, onManageRequests }) => {
   const [audioState, setAudioState] = useState<AudioState>({
     buffer: null,
     isPlaying: false,
@@ -496,7 +503,7 @@ const App: React.FC<{ theme: 'dark' | 'light'; toggleTheme: () => void }> = ({ t
           />
         </motion.div>
 
-        <Header theme={theme} onToggleTheme={toggleTheme} />
+        <Header theme={theme} onToggleTheme={toggleTheme} accountEmail={accountEmail} onLogout={onLogout} onManageRequests={onManageRequests} />
 
         <main className="relative z-10 flex-1 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 pb-20">
           <motion.div

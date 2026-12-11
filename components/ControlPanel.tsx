@@ -880,7 +880,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
               variants={CARD_GRID_VARIANTS}
               initial="hidden"
               animate="visible"
-              className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5"
+              className="studio-voice-grid"
             >
               {personas.map((persona) => {
                 const isSelected = selectedPersonaId === persona.id;
@@ -900,7 +900,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                           setSelectedPersonaId(persona.id);
                         }
                       }}
-                      className={`group h-full flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                      className={`studio-voice-card group h-full flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         isSelected
                           ? 'bg-[var(--accent-soft)] border-[var(--accent-border)]'
                           : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle)]'
@@ -917,7 +917,7 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                       )}
 
                       <div
-                        className={`depth-layer-md w-9 h-9 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
+                        className={`studio-voice-avatar depth-layer-md w-9 h-9 rounded-lg flex items-center justify-center text-xs font-semibold shrink-0 transition-colors ${
                           isSelected
                             ? 'bg-[var(--accent)] text-[var(--accent-contrast)] shadow-sm'
                             : 'bg-[var(--bg-subtle)] text-[var(--text-secondary)]'
@@ -926,11 +926,11 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
                         {persona.isCloned ? <Mic className="w-4 h-4" /> : persona.name[0]}
                       </div>
 
-                      <div className="depth-layer-sm min-w-0 flex-1 pr-6">
-                        <div className="text-sm font-medium text-[var(--text-primary)] truncate">
+                      <div className="depth-layer-sm min-w-0 flex-1">
+                        <div className={`studio-voice-name text-sm font-medium text-[var(--text-primary)] ${persona.isCustom ? 'studio-voice-name-custom' : ''}`}>
                           {persona.name}
                         </div>
-                        <div className="text-xs text-[var(--text-muted)] truncate">
+                        <div className="studio-voice-description text-xs text-[var(--text-muted)]">
                           {persona.isCloned ? 'Cloned' : persona.isCustom ? 'Custom' : persona.description}
                         </div>
                       </div>
