@@ -97,12 +97,13 @@ interface StudioProps {
   toggleTheme: () => void;
   accountEmail: string | null;
   accountUid: string;
+  accountName?: string | null;
   isTester?: boolean;
   onResetPassword?: () => Promise<void>;
   onLogout: () => void;
   onManageRequests?: () => void;
 }
-const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountUid, isTester=false, onResetPassword, onLogout, onManageRequests }) => {
+const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountUid, accountName, isTester=false, onResetPassword, onLogout, onManageRequests }) => {
   const [audioState, setAudioState] = useState<AudioState>({
     buffer: null,
     isPlaying: false,
@@ -120,7 +121,7 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountU
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [recentTakes, setRecentTakes] = useState<RecentTake[]>([]);
   const [activeTakeId, setActiveTakeId] = useState<string | null>(null);
-  const [requestedMode, setRequestedMode] = useState<{ mode: StudioMode; nonce: number; draft?: ProjectDraft } | undefined>(undefined);
+  const [requestedMode, setRequestedMode] = useState<{ mode: StudioMode; nonce: number; draft?: ProjectDraft; fresh?: boolean } | undefined>(undefined);
   const [view,setView] = useState<WorkspaceView>('dashboard');
   const [rows,setRows] = useState<Array<Omit<Project,'sound'|'text'>>>([]);
   const [historyLoading,setHistoryLoading] = useState(true);
@@ -145,6 +146,7 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountU
   },[accountUid]);
 
   function go(view: WorkspaceView) {
+    if (view!=='editor' && audioState.isPlaying) stopAudio();
     setView(view);
     window.scrollTo({top:0,behavior:'instant'});
   }
@@ -545,8 +547,8 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountU
   };
 
 
-  const jumpToStudioMode = (mode: StudioMode, draft?: ProjectDraft) => {
-    setRequestedMode({ mode, nonce: Date.now(), draft });
+  const jumpToStudioMode = (mode: StudioMode, draft?: ProjectDraft, fresh = false) => {
+    setRequestedMode({ mode, nonce: Date.now(), draft, fresh });
     go('editor');
     requestAnimationFrame(()=>document.getElementById('editor-heading')?.focus());
   };
@@ -571,7 +573,7 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountU
 
         <Header theme={theme} onToggleTheme={toggleTheme} accountEmail={accountEmail} onLogout={onLogout} onManageRequests={onManageRequests}
           onWorkspace={()=>go('dashboard')} onProfile={()=>go('profile')} onHelp={()=>go('help')} />
-        {view!=='editor' && <WorkspaceDashboard view={view} uid={accountUid} email={accountEmail}
+        {view!=='editor' && <WorkspaceDashboard view={view} uid={accountUid} email={accountEmail} displayName={accountName}
           admin={Boolean(onManageRequests)} tester={isTester} profile={profile} profileLoading={profileLoading}
           saveProfile={saveAccountProfile} onResetPassword={onResetPassword} rows={rows} loading={historyLoading} notice={workspaceNotice}
           onRefresh={()=>setProjectRefresh(x=>x+1)} openEditor={jumpToStudioMode} onManageRequests={onManageRequests} setView={go} />}
@@ -635,6 +637,7 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountU
                 isLoading={audioState.isLoading}
                 requestedMode={requestedMode}
                 accountUid={accountUid}
+                editorActive={view==='editor'}
                 preferredLanguage={profile?.language}
                 onSaveDraft={saveDraft}
               />

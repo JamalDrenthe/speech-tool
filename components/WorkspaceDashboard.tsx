@@ -17,6 +17,7 @@ interface Props {
   view: Exclude<WorkspaceView,'editor'>;
   uid: string;
   email: string | null;
+  displayName?: string | null;
   admin: boolean;
   tester: boolean;
   profile: WorkspaceProfile | null;
@@ -27,7 +28,7 @@ interface Props {
   loading: boolean;
   notice: string;
   onRefresh: () => void;
-  openEditor: (mode: ProjectMode, draft?: ProjectDraft) => void;
+  openEditor: (mode: ProjectMode, draft?: ProjectDraft, fresh?: boolean) => void;
   onManageRequests?: () => void;
   setView: (view: WorkspaceView) => void;
 }
@@ -48,8 +49,8 @@ export default function WorkspaceDashboard(p: Props) {
     return () => URL.revokeObjectURL(url);
   },[selected?.sound]);
   useEffect(() => { if (selected) detail.current?.focus(); },[selected?.id]);
-  const start = (mode: ProjectMode, draft?: ProjectDraft) => {
-    setSelected(undefined); setFeedback(''); p.openEditor(mode,draft);
+  const start = (mode: ProjectMode, draft?: ProjectDraft, fresh = false) => {
+    setSelected(undefined); setFeedback(''); p.openEditor(mode,draft,fresh);
   };
   async function changeProfile(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault(); setOperation('profile'); setFeedback('');
@@ -86,7 +87,7 @@ export default function WorkspaceDashboard(p: Props) {
     document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);
   }
   const visible = filter === 'all' ? p.rows : p.rows.filter(r=>r.mode===filter);
-  const name = p.profile?.name.trim().split(/\s+/)[0];
+  const name = (p.profile?.name ?? p.displayName)?.trim().split(/\s+/)[0];
   const role = p.admin ? 'Beheerder' : p.tester ? 'Testaccount' : 'Gebruiker';
   const recentDone = p.rows.filter(x=>x.status==='done').length;
 
@@ -127,7 +128,7 @@ export default function WorkspaceDashboard(p: Props) {
       <span className="workspace-role">{role}</span>
     </div>
     <div className="workspace-start-grid">
-      {tasks.map(({mode,title,description,icon:Icon})=><button type="button" className="workspace-tile workspace-card" key={mode} onClick={()=>start(mode)}>
+      {tasks.map(({mode,title,description,icon:Icon})=><button type="button" className="workspace-tile workspace-card" key={mode} onClick={()=>start(mode,undefined,true)}>
         <span className="workspace-glyph"><Icon size={22}/></span><strong>{title}</strong><span>{description}</span>
         <ArrowRight className="workspace-tile-arrow" size={18} aria-hidden="true"/>
       </button>)}

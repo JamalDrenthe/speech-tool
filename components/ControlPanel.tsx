@@ -33,8 +33,9 @@ interface ControlPanelProps {
   onGenerateBatch: (queue: BatchItem[]) => void;
   onTranscribe?: (file: File, options?: TranscribeOptions) => Promise<string>;
   isLoading: boolean;
-  requestedMode?: { mode: AppMode; nonce: number; draft?: ProjectDraft };
+  requestedMode?: { mode: AppMode; nonce: number; draft?: ProjectDraft; fresh?: boolean };
   accountUid: string;
+  editorActive: boolean;
   preferredLanguage?: 'auto'|'nl'|'en';
   onSaveDraft: (draft: ProjectDraft) => Promise<boolean>;
 }
@@ -108,8 +109,9 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   onGenerateBatch,
   onTranscribe,
   isLoading,
-  requestedMode, accountUid, preferredLanguage, onSaveDraft
+  requestedMode, accountUid, editorActive, preferredLanguage, onSaveDraft
 }) => {
+  const editorVisible = useRef(editorActive);
   const [mode, setMode] = useState<AppMode>('single');
   const [swapRotationCount, setSwapRotationCount] = useState(0);
 
@@ -256,6 +258,16 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       setText(draft.text); setSelectedPersonaId(draft.voiceId); setActiveEmotion(draft.emotion); setActiveTempo(draft.tempo);
     } else if (draft?.mode==='dialogue') {
       setDialogueTurns(draft.turns); setChar1Id(draft.firstVoiceId); setChar2Id(draft.secondVoiceId);
+    } else if (requestedMode.fresh) {
+      if (requestedMode.mode==='single') setText('');
+      if (requestedMode.mode==='dialogue') setDialogueTurns([
+        {id:crypto.randomUUID(),speaker:1,text:'',emotion:'Neutral',tempo:'Normal'},
+        {id:crypto.randomUUID(),speaker:2,text:'',emotion:'Neutral',tempo:'Normal'},
+      ]);
+      if (requestedMode.mode==='transcribe') {
+        setSelectedFile(null);setRecordedFile(null);setTranscription('');setTranscribeError('');
+        setTranscribeRecordState('idle');setTranscribeInputMode('upload');
+      }
     }
   },[requestedMode]);
 
@@ -377,7 +389,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
   const startTranscribeRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      if (!editorVisible.current) { stream.getTracks().forEach(track=>track.stop()); return; }
+      let mediaRecorder: MediaRecorder;
+      try {mediaRecorder = new MediaRecorder(stream);}
+      catch (error) {stream.getTracks().forEach(track=>track.stop());throw error;}
       transcribeRecorderRef.current = mediaRecorder;
       transcribeChunksRef.current = [];
 
@@ -737,7 +752,10 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
     setCloneError('');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      if (!editorVisible.current) { stream.getTracks().forEach(track=>track.stop()); return; }
+      let mediaRecorder: MediaRecorder;
+      try {mediaRecorder = new MediaRecorder(stream);}
+      catch (error) {stream.getTracks().forEach(track=>track.stop());throw error;}
       mediaRecorderRef.current = mediaRecorder;
       audioChunksRef.current = [];
 
@@ -763,6 +781,21 @@ const ControlPanel: React.FC<ControlPanelProps> = ({
       mediaRecorderRef.current.stop();
     }
   };
+
+  useEffect(()=>{
+    editorVisible.current=editorActive;
+    if (!editorActive) return;
+    return ()=>{
+      editorVisible.current=false;
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);recordingTimerRef.current=null;
+      }
+      for(const recorder of [transcribeRecorderRef.current,mediaRecorderRef.current]){
+        if (recorder && recorder.state!=='inactive') recorder.stop();
+        recorder?.stream.getTracks().forEach(track=>track.stop());
+      }
+    };
+  },[editorActive]);
 
   const trainClonedVoice = async (e: React.FormEvent) => {
     e.preventDefault();

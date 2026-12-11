@@ -173,7 +173,7 @@ export default function Landing() {
   const logout = () => { setMessage(''); setMode('Inloggen'); setGate('checking'); setAdminPanel(false); if (auth) void signOut(auth); };
   if (!pricing && user && (gate === 'approved' || (gate === 'admin' && !adminPanel))) return (
     <Suspense fallback={<div className="sp-studio-loading" role="status">Studio laden…</div>}>
-      <Studio key={user.uid} theme={theme} toggleTheme={toggleTheme} accountEmail={user.email} accountUid={user.uid}
+      <Studio key={user.uid} theme={theme} toggleTheme={toggleTheme} accountEmail={user.email} accountName={user.displayName} accountUid={user.uid}
         isTester={user.email === testEmail} onLogout={logout}
         onResetPassword={user.email && user.providerData.some(provider=>provider.providerId==='password') ? async ()=>{
           if (auth && user.email) await sendPasswordResetEmail(auth, user.email);
