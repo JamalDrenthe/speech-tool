@@ -1,3 +1,4 @@
+import { hasSession } from './services/verifySession.ts';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -29,6 +30,10 @@ async function startServer() {
 
   for (const [route, handle] of Object.entries(speechRoutes)) {
     app.post(route, async (req, res) => {
+      if (!(await hasSession(req.get('authorization')))) {
+        res.status(401).json({ error: 'Login required.' });
+        return;
+      }
       const result = await handle(req.body ?? {}, (process.env.GEMINI_API_KEY || process.env.API_KEY || '').trim());
       res.status(result.status).json(await result.json());
     });
