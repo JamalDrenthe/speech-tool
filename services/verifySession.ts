@@ -1,18 +1,45 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { firebaseProject, ownerEmail, accessCollection } from './speechAccess.ts';
 
 const keys = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
+export type AccessDecision = 200 | 401 | 403 | 503;
+export const accessErrors = {
+  401: 'Login required.',
+  403: 'Verify your email and obtain approval to use the studio.',
+  503: 'Could not verify studio access. Please try again.',
+} as const;
 
-export async function hasSession(header: string | null | undefined) {
-  if (!header?.startsWith('Bearer ')) return false;
+export async function studioAccess(header: string | null | undefined): Promise<AccessDecision> {
+  const match = header?.match(/^Bearer ([A-Za-z0-9_.-]+)$/i);
+  if (!match) return 401;
+  const token = match[1];
+  let payload;
   try {
-    const { payload } = await jwtVerify(header.slice(7), keys, {
-      issuer: 'https://securetoken.google.com/speech-os',
-      audience: 'speech-os',
+    ({ payload } = await jwtVerify(token, keys, {
+      issuer: 'https://securetoken.google.com/' + firebaseProject,
+      audience: firebaseProject,
       algorithms: ['RS256'],
       requiredClaims: ['exp', 'iat', 'sub', 'auth_time'],
-    });
-    return typeof payload.sub === 'string' && payload.sub.length > 0;
+    }));
   } catch {
-    return false;
+    return 401;
+  }
+  if (!payload.sub || payload.sub.length > 128) return 401;
+  if (payload.email_verified !== true || typeof payload.email !== 'string') return 403;
+  if (payload.email === ownerEmail) return 200;
+  try {
+    const uid = encodeURIComponent(payload.sub);
+    const response = await fetch(
+      'https://firestore.googleapis.com/v1/projects/' + firebaseProject +
+      '/databases/(default)/documents/' + accessCollection + '/' + uid,
+      { headers: { Authorization: 'Bearer ' + token, 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(6000) },
+    );
+    if (response.status === 404 || response.status === 403) return 403;
+    if (!response.ok) return 503;
+    const doc = await response.json() as {fields?: { status?: {stringValue?: string}; email?: {stringValue?: string} }};
+    return doc.fields?.status?.stringValue === 'approved' &&
+      doc.fields?.email?.stringValue === payload.email ? 200 : 403;
+  } catch {
+    return 503;
   }
 }

@@ -1,75 +1,214 @@
-import React, { lazy, Suspense, useEffect, useState } from 'react';
-import { createUserWithEmailAndPassword, onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
-import { auth } from './services/firebase';
+import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { ArrowRight, AudioLines, Captions, Check, Clock, Mic, Moon, ShieldCheck, Sun, Users } from 'lucide-react';
+import { createUserWithEmailAndPassword, onIdTokenChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
+import { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { auth, db } from './services/firebase';
+import { accessCollection, ownerEmail, type AccessStatus } from './services/speechAccess';
+import AccessAdmin from './components/AccessAdmin';
 import './landing.css';
 
 const Studio = lazy(() => import('./App'));
-type Mode = 'Inloggen' | 'Account maken' | 'Wachtwoord herstellen';
+type Mode = 'Inloggen' | 'Registreren' | 'Wachtwoord herstellen';
+type Gate = 'checking' | 'verify' | 'pending' | 'approved' | 'rejected' | 'admin' | 'error';
+const modes: Mode[] = ['Inloggen', 'Registreren', 'Wachtwoord herstellen'];
+const features = [
+  { icon: Mic, title: 'Voice-over', text: 'Zet een script of losse tekst om in gesproken audio. Kies een stem die past bij je video, uitleg of concept.' },
+  { icon: Users, title: 'Dialoog', text: 'Geef verschillende sprekers ieder een eigen stem. Handig voor interviews, scripts en luistervoorbeelden.' },
+  { icon: Captions, title: 'Transcriptie', text: 'Maak tekst van een bestaande opname zodat je het gesprek kunt nalezen, bewerken en verder verwerken.' },
+];
+
+function Brand() {
+  return <a className="sp-brand" href="/" aria-label="SpeechOS start">
+    <img className="brand-logo-dark" src="/speech-brand-dark.png" alt="" width="34" height="24" />
+    <img className="brand-logo-light" src="/speech-brand-light.png" alt="" width="34" height="24" />
+    <span>SpeechOS</span>
+  </a>;
+}
 
 export default function Landing() {
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => localStorage.getItem('speech-tool-theme') === 'light' ? 'light' : 'dark');
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(Boolean(auth));
-  const [mode, setMode] = useState<Mode>('Inloggen');
+  const [loaded, setLoaded] = useState(!auth);
+  const [gate, setGate] = useState<Gate>('checking');
+  const [mode, setMode] = useState<Mode>(() => new URLSearchParams(location.search).has('registreren') ? 'Registreren' : 'Inloggen');
+  const pricing = /^\/prijzen\/?$/.test(location.pathname);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => auth ? onAuthStateChanged(auth, next => {
+  const [adminPanel, setAdminPanel] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const panel = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('speech-tool-theme', theme);
+  }, [theme]);
+  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark');
+
+  useEffect(() => auth ? onIdTokenChanged(auth, next => {
     setUser(next);
-    setLoading(false);
+    setLoaded(true);
+    setRetry(x => x + 1);
   }) : undefined, []);
 
-  function switchMode(next: Mode) {
-    setMode(next);
-    setMessage('');
+  useEffect(() => {
+    let dispose: undefined | (() => void);
+    let active = true;
+    const set = (next: Gate) => { if (active) setGate(next); };
+    if (!user || !db) return;
+    if (!user.emailVerified || !user.email) { set('verify'); return; }
+    if (user.email === ownerEmail) { set('admin'); return; }
+    set('checking');
+    const ref = doc(db, accessCollection, user.uid);
+    void (async () => {
+      const current = await getDocFromServer(ref);
+      if (!current.exists() && active) {
+        await runTransaction(db, async tx => {
+          if (!(await tx.get(ref)).exists()) tx.set(ref, { email: user.email, status: 'pending', createdAt: serverTimestamp() });
+        });
+      }
+      if (!active) return;
+      dispose = onSnapshot(ref, { includeMetadataChanges: true }, value => {
+        if (value.metadata.fromCache) return;
+        const status = value.data()?.status as AccessStatus | undefined;
+        set(status === 'approved' || status === 'rejected' || status === 'pending' ? status : 'error');
+      }, () => set('error'));
+    })().catch(() => set('error'));
+    return () => { active = false; dispose?.(); };
+  }, [user, retry]);
+
+  function switchMode(next: Mode, focus = false) {
+    setMode(next); setMessage('');
+    if (focus) {
+      panel.current?.scrollIntoView({ block: 'center' });
+      panel.current?.querySelector('input')?.focus({ preventScroll: true });
+    }
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!auth || busy) return;
-    const data = new FormData(event.currentTarget);
-    const email = String(data.get('email')).trim();
-    const password = String(data.get('password') ?? '');
-    setBusy(true);
-    setMessage('');
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get('email')).trim();
+    const password = String(form.get('password') ?? '');
+    setBusy(true); setMessage('');
     try {
       if (mode === 'Wachtwoord herstellen') {
         await sendPasswordResetEmail(auth, email);
         setMessage('Als dit e-mailadres geregistreerd is, ontvang je een herstellink.');
-      } else if (mode === 'Account maken') {
-        await createUserWithEmailAndPassword(auth, email, password);
+      } else if (mode === 'Registreren') {
+        const created = await createUserWithEmailAndPassword(auth, email, password);
+        await sendEmailVerification(created.user);
+        setMessage('De bevestigingsmail is verstuurd.');
       } else {
         await signInWithEmailAndPassword(auth, email, password);
       }
     } catch {
-      setMessage('De aanvraag is mislukt. Controleer je gegevens en probeer het opnieuw.');
-    } finally {
-      setBusy(false);
-    }
+      setMessage(mode === 'Registreren' && auth.currentUser
+        ? 'Je account is gemaakt, maar de bevestigingsmail is niet verstuurd. Probeer het opnieuw.'
+        : 'Dat is niet gelukt. Controleer je gegevens of probeer het later opnieuw.');
+    } finally { setBusy(false); }
   }
 
-  if (loading) return <main className="speech-loading">Sessie laden…</main>;
-  if (user && auth) return <>
-    <div className="speech-account">{user.email} <button onClick={() => signOut(auth!)}>Uitloggen</button></div>
-    <Suspense fallback={<p>Studio laden…</p>}><Studio /></Suspense>
+  async function verifyEmail(resend: boolean) {
+    if (!user || busy) return;
+    setBusy(true); setMessage('');
+    try {
+      if (resend) { await sendEmailVerification(user); setMessage('Nieuwe bevestigingsmail verstuurd.'); }
+      else {
+        await user.reload();
+        if (!user.emailVerified) setMessage('Je e-mailadres is nog niet bevestigd. Open eerst de link in je mailbox.');
+        else { await user.getIdToken(true); setRetry(x => x + 1); }
+      }
+    } catch { setMessage('Niet gelukt. Probeer het straks opnieuw.'); }
+    finally { setBusy(false); }
+  }
+
+  const logout = () => { setMessage(''); setMode('Inloggen'); setGate('checking'); if (auth) void signOut(auth); };
+  if (!pricing && user && (gate === 'approved' || (gate === 'admin' && !adminPanel))) return <>
+    <div className="sp-session">
+      <span>{user.email}</span>
+      <a href="/prijzen">Prijzen</a>
+      {gate === 'admin' && <button onClick={() => setAdminPanel(true)}>Aanvragen beheren</button>}
+      <button onClick={logout}>Uitloggen</button>
+    </div>
+    <Suspense fallback={<div className="sp-session" role="status">Studio laden…</div>}><Studio theme={theme} toggleTheme={toggleTheme} /></Suspense>
   </>;
 
-  return <main className="speech-home" lang="nl">
-    <header><img src="/jdlogo-mark-light.png" alt="" />Speech Tool</header>
-    <div className="speech-layout">
-      <section className="speech-intro">
-        <h1>Geef je tekst<br/><em>een stem.</em></h1>
-        <p>Maak van een script een voice-over, laat twee stemmen in gesprek gaan of zet een opname om in tekst.</p>
-        <div className="speech-wave" aria-hidden="true">{Array.from({ length: 60 }, (_, i) =>
-          <i key={i} style={{height: (12 + 80 * Math.abs(Math.sin(i * .49) * Math.cos(i * .12))) + '%'}} />)}</div>
+  return <div id="start" className="sp-site">
+    <header className="sp-top"><div className="sp-wrap sp-top-inner">
+      <Brand />
+      <nav aria-label="Hoofdnavigatie">
+        {!user && <a href="/#mogelijkheden">Mogelijkheden</a>}
+        <a href="/prijzen" aria-current={pricing ? 'page' : undefined}>Prijzen</a>
+        <button className="sp-icon-button" type="button" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Licht thema' : 'Donker thema'}>
+          {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
+        </button>
+        {user && <button className="sp-button sp-secondary" onClick={logout}>Uitloggen</button>}
+      </nav>
+    </div></header>
+
+    {pricing ? <main className="sp-wrap sp-price">
+      <span className="sp-eyebrow"><AudioLines size={17} /> Abonnement</span>
+      <h1>SpeechOS vanaf €100 per maand</h1>
+      <p>Voor makers die geregeld voice-overs, dialogen of transcripties nodig hebben.</p>
+      <section className="sp-card sp-plan" aria-labelledby="plan-title">
+        <h2 id="plan-title">SpeechOS Start</h2>
+        <p><span className="sp-price-number">€100</span> per maand</p>
+        <ul>
+          <li><Check size={18}/><span><strong>120 transcriptieminuten</strong> per maand. Dit zijn minuten van de bronopname.</span></li>
+          <li><Check size={18}/><span><strong>60 audiogeneraties</strong> per maand. Eén voice-over of dialoogaanvraag telt als één generatie.</span></li>
+          <li><Check size={18}/><span>Je kunt de studio pas gebruiken nadat de beheerder je aanvraag heeft goedgekeurd.</span></li>
+        </ul>
+        <p>Abonnementen zijn nog niet online af te sluiten. Vraag toegang aan om de start en het abonnement af te stemmen.</p>
+        <a className="sp-button sp-primary" href="/?registreren#access-title">Vraag toegang aan <ArrowRight size={17}/></a>
       </section>
-      <section className="speech-form"><h2>{mode}</h2>
-        <form onSubmit={submit}>
-          <label>E-mailadres<input type="email" name="email" autoComplete="email" required/></label>
-          {mode !== 'Wachtwoord herstellen' && <label>Wachtwoord<input name="password" type="password" required minLength={mode === 'Account maken' ? 6 : undefined} autoComplete={mode === 'Account maken' ? 'new-password' : 'current-password'}/></label>}
-          <button className="speech-submit" disabled={!auth || busy}>{busy ? 'Even geduld…' : mode === 'Wachtwoord herstellen' ? 'Stuur herstellink' : mode}</button>
-        </form>
-        <p role="status">{message || (!auth && 'Inloggen is nog niet beschikbaar.')}</p>
-        <nav>{(['Inloggen','Account maken','Wachtwoord herstellen'] as Mode[]).filter(m => m !== mode).map(m => <button key={m} disabled={busy} onClick={() => switchMode(m)}>{m}</button>)}</nav>
+    </main> : user && gate === 'admin' ? <main className="sp-wrap sp-admin">
+      <AccessAdmin openStudio={() => setAdminPanel(false)} />
+    </main> : <main className="sp-wrap">
+      <div className="sp-hero">
+        <section className="sp-intro">
+          <div className="sp-eyebrow"><AudioLines size={17} /> AI-audiostudio</div>
+          <h1>Van tekst naar stem.<br /><span>Van audio naar tekst.</span></h1>
+          <p>SpeechOS brengt voice-overs, dialogen en transcripties samen in één studio. Maak gesproken audio van je script of zet een opname om in tekst.</p>
+          {!user && <button type="button" className="sp-button sp-primary" onClick={() => switchMode('Registreren', true)}>Vraag toegang aan <ArrowRight size={17} /></button>}
+          <div className="sp-wave" aria-hidden="true">{Array.from({ length: 41 }, (_, i) =>
+            <i key={i} style={{ height: 14 + 76 * Math.abs(Math.sin(i * .49) * Math.cos(i * .16)) + '%' }} />)}</div>
+        </section>
+
+        <section ref={panel} className="sp-card sp-form" aria-labelledby="access-title">
+          <span className="sp-eyebrow"><ShieldCheck size={17} /> Toegang op aanvraag</span>
+          {!loaded || (user && gate === 'checking') ? <h2 id="access-title" role="status">Toegang controleren…</h2> :
+            user ? <>
+              <h2 id="access-title">{gate === 'verify' ? 'Bevestig je e-mailadres' : gate === 'pending' ? 'Wacht op goedkeuring' : gate === 'rejected' ? 'Geen toegang tot de studio' : 'Toegang niet gecontroleerd'}</h2>
+              <p>{gate === 'verify' ? 'Open de link in je mailbox. Bevestig daarna hieronder om je aanvraag af te ronden.' :
+                gate === 'pending' ? 'Je aanvraag staat bij de beheerder. Na goedkeuring krijg je toegang tot de studio.' :
+                gate === 'rejected' ? 'Je aanvraag is niet goedgekeurd of je toegang is ingetrokken.' :
+                'We konden je aanvraag niet ophalen. Probeer opnieuw.'}</p>
+              {gate === 'verify' ? <div className="sp-actions">
+                <button className="sp-button sp-primary" disabled={busy} onClick={() => void verifyEmail(false)}>Ik heb mijn e-mail bevestigd</button>
+                <button className="sp-button sp-secondary" disabled={busy} onClick={() => void verifyEmail(true)}>Mail opnieuw sturen</button>
+              </div> : <button className="sp-button sp-secondary" onClick={() => setRetry(x => x + 1)}>Status vernieuwen</button>}
+            </> : <>
+              <h2 id="access-title">{mode}</h2>
+              <p>{mode === 'Registreren' ? 'Bevestig je e-mailadres. Daarna beslist de beheerder over toegang.' : mode === 'Inloggen' ? 'Log in om je aanvraag te bekijken of de studio te openen.' : 'Ontvang een link om je wachtwoord opnieuw in te stellen.'}</p>
+              <form onSubmit={submit}>
+                <label>E-mailadres<input type="email" name="email" autoComplete="email" required /></label>
+                {mode !== 'Wachtwoord herstellen' && <label>Wachtwoord<input name="password" type="password" required minLength={mode === 'Registreren' ? 8 : undefined} autoComplete={mode === 'Registreren' ? 'new-password' : 'current-password'} /></label>}
+                <button className="sp-button sp-primary sp-submit" disabled={!auth || busy}>{busy ? 'Even geduld…' : mode === 'Wachtwoord herstellen' ? 'Stuur herstellink' : mode}<ArrowRight size={17} /></button>
+              </form>
+              <nav className="sp-form-links" aria-label="Accountacties">{modes.filter(m => m !== mode).map(m => <button key={m} disabled={busy} onClick={() => switchMode(m)}>{m}</button>)}</nav>
+            </>}
+          <div className="sp-notice" role="status">{message || (!auth && 'Inloggen is niet beschikbaar.') || (gate === 'pending' && user ? <><Clock size={17} /> Aanvraag ontvangen</> : '')}</div>
+        </section>
+      </div>
+
+      <section id="mogelijkheden" className="sp-features" aria-labelledby="feature-title">
+        <div className="sp-eyebrow"><Check size={17} /> Mogelijkheden</div>
+        <h2 id="feature-title">Drie manieren om met spraak te werken</h2>
+        <div className="sp-grid">{features.map(({ icon: Icon, title, text }) =>
+          <article key={title} className="sp-card"><span className="sp-feature-icon"><Icon size={22} /></span><h3>{title}</h3><p>{text}</p></article>)}</div>
       </section>
-    </div>
-  </main>;
+    </main>}
+    <footer className="sp-wrap sp-footer"><Brand /><span>AI-audiostudio van Jamal Drenthe</span></footer>
+  </div>;
 }

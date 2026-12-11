@@ -88,10 +88,7 @@ const WORKFLOW_CARDS: {
   },
 ];
 
-const App: React.FC = () => {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
-    localStorage.getItem('speech-tool-theme') === 'light' ? 'light' : 'dark'
-  );
+const App: React.FC<{ theme: 'dark' | 'light'; toggleTheme: () => void }> = ({ theme, toggleTheme }) => {
   const [audioState, setAudioState] = useState<AudioState>({
     buffer: null,
     isPlaying: false,
@@ -122,9 +119,6 @@ const App: React.FC = () => {
   const ambientGlowOpacity = useTransform(scrollY, [0, 600], [0.95, 0.45]);
   const heroTitleY = useTransform(scrollY, [0, 260], [0, -14]);
 
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
 
   useEffect(() => {
     const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -478,13 +472,6 @@ const App: React.FC = () => {
     return `${min}:${sec.toString().padStart(2, '0')}`;
   };
 
-  const toggleTheme = () => {
-    setTheme(current => {
-      const next = current === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('speech-tool-theme', next);
-      return next;
-    });
-  };
 
   const jumpToStudioMode = (targetMode: StudioMode) => {
     setRequestedMode({ mode: targetMode, nonce: Date.now() });

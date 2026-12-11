@@ -30,17 +30,17 @@ const Header: React.FC<HeaderProps> = ({ theme, onToggleTheme }) => {
           className="flex items-center gap-2.5 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md"
         >
           <img
-            src="/jdlogo-dark-transparent.png"
-            alt="Speech Tool"
+            src="/speech-brand-dark.png"
+            alt=""
             className="brand-logo-dark h-6 w-auto object-contain"
           />
           <img
-            src="/jdlogo-mark-light.png"
-            alt="Speech Tool"
+            src="/speech-brand-light.png"
+            alt=""
             className="brand-logo-light h-6 w-auto object-contain"
           />
           <span className="font-display text-base font-semibold tracking-tight text-[var(--text-primary)]">
-            Speech Tool
+            SpeechOS
           </span>
         </motion.a>
 
