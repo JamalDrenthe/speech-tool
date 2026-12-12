@@ -3,6 +3,7 @@ import { ArrowRight, AudioLines, Captions, Check, Clock, LogIn, Mic, Moon, Shiel
 import { createUserWithEmailAndPassword, GoogleAuthProvider, onIdTokenChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type User } from 'firebase/auth';
 import { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './services/firebase';
+import { startPlan, maxTranscriptSeconds } from './services/speechPlan';
 import { accessCollection, allowsLogin, ownerEmail, testEmail, invoiceAccessState, type StudioWorkflow } from './services/speechAccess';
 import AccessAdmin from './components/AccessAdmin';
 import SiteMenu from './components/SiteMenu';
@@ -227,18 +228,18 @@ export default function Landing() {
 
     {pricing ? <main className="sp-wrap sp-price">
       <span className="sp-eyebrow"><AudioLines size={17} /> Abonnement</span>
-      <h1>SpeechOS vanaf €100 per maand</h1>
+      <h1>SpeechOS vanaf €{startPlan.euros} per maand</h1>
       <p>Voor makers die geregeld voice-overs, dialogen of transcripties nodig hebben.</p>
       <section className="sp-card sp-plan" aria-labelledby="plan-title">
         <h2 id="plan-title">SpeechOS Start</h2>
-        <p><span className="sp-price-number">€100</span> per maand</p>
+        <p><span className="sp-price-number">€{startPlan.euros}</span> per maand</p>
         <ul>
-          <li><Check size={18}/><span><strong>120 transcriptieminuten</strong> per maand. Dit zijn minuten van de bronopname.</span></li>
-          <li><Check size={18}/><span><strong>60 audiogeneraties</strong> per maand. Eén voice-over of dialoogaanvraag telt als één generatie.</span></li>
+          <li><Check size={18}/><span><strong>{startPlan.transcriptMinutes} transcriptieminuten</strong> per kalendermaand. Maximaal {maxTranscriptSeconds / 60} minuten per opname.</span></li>
+          <li><Check size={18}/><span><strong>{startPlan.generations} audiogeneraties</strong> per kalendermaand. Een voice-over of dialoog telt als één generatie; een batch telt per item.</span></li>
           <li><Check size={18}/><span>Toegang na goedkeuring van je aanvraag en bevestiging van je factuurbetaling.</span></li>
         </ul>
         <p>Vraag het Start-pakket aan. Na goedkeuring ontvang je de factuur apart. Er is geen online betaling en we schrijven niets automatisch af.</p>
-        <p>Automatische verbruiksmeting is nog niet beschikbaar.</p>
+        <p>Je werkruimte toont het resterende tegoed. Verwerking die mislukt telt niet mee.</p>
         <a className="sp-button sp-primary" href="/registreren/">Vraag het Start-pakket aan <ArrowRight size={17}/></a>
       </section>
     </main> : user && gate === 'admin' ? <main className="sp-wrap sp-admin">
@@ -259,7 +260,7 @@ export default function Landing() {
           {!loaded || (user && gate === 'checking') ? <h2 id="access-title" role="status">Toegang controleren…</h2> :
             user ? gate === 'application' ? <>
               <h2 id="access-title">Vraag het Start-pakket aan</h2>
-              <p>SpeechOS Start kost €100 per maand. De beheerder beoordeelt je aanvraag. Bij goedkeuring ontvang je de factuur apart. Indienen kost nu niets.</p>
+              <p>SpeechOS Start kost €{startPlan.euros} per maand. De beheerder beoordeelt je aanvraag. Bij goedkeuring ontvang je de factuur apart. Indienen kost nu niets.</p>
               <button type="button" className="sp-button sp-primary" disabled={busy} onClick={() => void requestPlan()}>{busy ? 'Aanvraag versturen…' : 'Verstuur mijn aanvraag'}</button>
               <a className="sp-button sp-secondary" href="/prijzen/">Bekijk het pakket</a>
             </> : gate === 'profile' ? <>

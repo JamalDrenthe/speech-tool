@@ -21,7 +21,7 @@
 ## Aanmelden en werkruimte
 - `/inloggen/` en `/registreren/` zijn zelfstandige pagina's; het openbare startscherm bevat geen inlogformulier. Nieuwe aanvragers registreren met Firebase Auth en slaan een privéprofiel op in `speechProfiles/{uid}`. Zij moeten daarna hun e-mail verifiëren en goedgekeurd worden. Een beheerder kan per ontvangen aanvraag de relevante profielgegevens openen.
 - Profielen synchroniseren in Firebase. Projectresultaten, transcripties, concepten en persoonlijke stemvoorkeuren blijven in de browser, gescheiden per account. Bronopnames worden niet aan de geschiedenis toegevoegd. Grotere audiobestanden moeten vanuit de editor gedownload worden.
-- Geen online facturatie, accounttegoed, globale gebruiksstatistiek of eigen API-sleuteluitgifte: het dashboard presenteert alleen daadwerkelijk opgeslagen lokale resultaten. De inclusieve pakkethoeveelheden worden niet automatisch gemeten of afgedwongen. Voer geen commerciële launch uit voordat gebruik aantoonbaar gemeten kan worden, of totdat een expliciet handmatig fair-usebeleid is overeengekomen.
+- Geen online facturatie, globale gebruiksstatistiek of eigen API-sleuteluitgifte. Projectresultaten blijven lokaal. De accountquota hieronder tellen server-side verwerking.
 
 ## Testen voor deployment
 
@@ -29,3 +29,12 @@
 - `node --experimental-strip-types --test tests/speech-access.test.ts`
 - Uitsluitend in een lokale test-checkout: `npm install --no-save --package-lock=false --ignore-scripts @firebase/rules-unit-testing@6.0.0 firebase-tools@15.39.0`.
 - `./node_modules/.bin/firebase emulators:exec --config firebase.speech-os.json --project demo-speech-os --only firestore 'node scripts/test-invoice-rules.mjs'`.
+
+## Serverzijdig Start-tegoed
+
+- De productiewerkruimte verwacht een privé Cloudflare D1-binding genaamd `SPEECHOS_USAGE_DB` op het SpeechOS Pages-project. Maak de database alleen aan in het goedgekeurde Cloudflare-account, pas `db/speechos-usage/0001_usage.sql` toe, en koppel de binding aan de gewenste environment. Gebruik een afzonderlijke previewdatabase met synthetische accounts. Ontbrekende binding of migratie blokkeert gebruik voor klanten; admin blijft apart geverifieerd.
+- Voor Node/Express: draai Node 22.14+ en stel `SPEECHOS_USAGE_SQLITE_PATH` in op een bestand op lokale persistente opslag in een deployment met één gedeelde SQLite-database. Geen SQLite-gebruik op onafhankelijke hosts zonder gedeelde consistentie. Niet ingesteld geeft dezelfde fail-closed controle.
+- Quota: 60 voice-over-/dialoogaanvragen en 120 transcriptieminuten per Nederlandse kalendermaand. Een batch wordt per verwerkt item geteld; factuurverlenging reset geen verbruik. Standaardbrowser normaliseert uploads lokaal tot 16 kHz mono PCM WAV. Een bestand is maximaal 4 minuten; video vereist ondersteuning van de browser om de audiotrack te decoderen. Anders kan de klant als WAV of MP3 exporteren.
+- Elke betaalde verwerking reserveert atomair in D1 vóór Gemini. Goedgekeurde Gemini-successen verbruiken tegoed; afgevangen mislukte verwerkingen geven de reservering vrij. Een onderbroken of niet-afgerekende reservering blijft uit voorzorg meetellen tot de technische oorzaak veilig is vastgesteld. De database bewaart geen opname, tekst, resultaat of factuurgegevens; alleen een uid, idempotentiesleutel, quota-gegevens en tijden.
+- Bij een tijdelijk onbeschikbare database kunnen klanten niet verwerken. Inspecteer onafgerekende reserveringen voordat je ze loslaat; een reeds succesvolle of onduidelijke verwerking nooit blind vrijgeven. Geen resultaten herhalen of persoonsgegevens loggen.
+- Test met `node --experimental-strip-types --test tests/speech-access.test.ts tests/usage-quota.test.ts`; dit gebruikt exact dezelfde SQL op lokale SQLite. Verifieer D1-preview met synthetische data vóór productie. Verifieer daarna gewone toegang, afgewezen en verlopen toegang, actuele quota, duurcontrole, een succesvolle en een uitgelokte mislukte verwerking, en beheerderstoegang.

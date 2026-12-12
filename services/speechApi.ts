@@ -330,7 +330,9 @@ Important:
       },
     });
 
-    return Response.json({ text: response.text || '' });
+    const text = response.text?.trim();
+    if (!text) return Response.json({ error: 'Geen transcript ontvangen. Er is geen tegoed afgeschreven.' }, { status: 502 });
+    return Response.json({ text });
   } catch (error) {
     console.error('Error transcribing media:', error);
     const formatted = formatGeminiError(error, 'Failed to transcribe the media file. Please try again.');
