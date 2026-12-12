@@ -172,7 +172,7 @@ export default function WorkspaceDashboard(p: Props) {
       <aside className="workspace-aside">
         <section className="workspace-card">
           <h2><AudioLines size={19}/> {p.admin ? 'Beheerderstoegang' : 'Abonnement'}</h2>
-          <p>{p.admin ? 'Geen SpeechOS-generatielimiet. De gedeelde Gemini-limieten blijven gelden.' : 'Tegoed en betalingen zijn nog niet automatisch gekoppeld.'}</p>
+          <p>{p.admin ? 'Geen SpeechOS-generatielimiet. De gedeelde Gemini-limieten blijven gelden.' : 'Je toegang loopt via je betaalde factuur. SpeechOS schrijft niets automatisch af. Automatische verbruiksmeting is nog niet beschikbaar.'}</p>
           <p className="workspace-subtle">{recentDone} {recentDone===1?'voltooid project':'voltooide projecten'} in je recente geschiedenis.</p>
           {!p.admin && <a className="workspace-link" href="/prijzen/">Bekijk het Start-pakket</a>}
         </section>
