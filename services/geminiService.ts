@@ -6,7 +6,7 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   if (!token) throw new Error('Log in om de studio te gebruiken.');
   const response = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, 'Idempotency-Key': crypto.randomUUID() },
     body: JSON.stringify(body),
   });
 
@@ -57,3 +57,8 @@ export const transcribeMedia = async (
   });
   return data.text || "";
 };
+
+export type StudioUsage = { month: string; generationsLeft: number; transcriptSecondsLeft: number };
+export async function currentUsage(): Promise<StudioUsage> {
+  return postJson<StudioUsage>('/api/usage', {});
+}

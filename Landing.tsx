@@ -3,7 +3,8 @@ import { ArrowRight, AudioLines, Captions, Check, Clock, LogIn, Mic, Moon, Shiel
 import { createUserWithEmailAndPassword, GoogleAuthProvider, onIdTokenChanged, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile, type User } from 'firebase/auth';
 import { doc, getDocFromServer, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './services/firebase';
-import { accessCollection, allowsLogin, ownerEmail, testEmail, type AccessStatus } from './services/speechAccess';
+import { startPlan, maxTranscriptSeconds } from './services/speechPlan';
+import { accessCollection, allowsLogin, ownerEmail, testEmail, invoiceAccessState, type StudioWorkflow } from './services/speechAccess';
 import AccessAdmin from './components/AccessAdmin';
 import SiteMenu from './components/SiteMenu';
 import ProfileFields, { profileFrom } from './components/ProfileFields';
@@ -12,7 +13,7 @@ import './landing.css';
 
 const Studio = lazy(() => import('./App'));
 type Mode = 'Inloggen' | 'Registreren' | 'Wachtwoord herstellen';
-type Gate = 'checking' | 'verify' | 'profile' | 'pending' | 'approved' | 'rejected' | 'admin' | 'unsupported' | 'error';
+type Gate = StudioWorkflow | 'checking' | 'verify' | 'profile' | 'application' | 'admin' | 'unsupported' | 'error';
 const modes: Mode[] = ['Inloggen', 'Registreren', 'Wachtwoord herstellen'];
 const features = [
   { icon: Mic, title: 'Voice-over', text: 'Zet een script of losse tekst om in gesproken audio. Kies een stem die past bij je video, uitleg of concept.' },
@@ -58,6 +59,8 @@ export default function Landing() {
 
   useEffect(() => {
     let dispose: undefined | (() => void);
+    let expiry: number | undefined;
+    const clearExpiry = () => window.clearTimeout(expiry);
     let active = true;
     const set = (next: Gate) => { if (active) setGate(next); };
     if (!user || !db) return;
@@ -72,18 +75,27 @@ export default function Landing() {
       const current = await getDocFromServer(ref);
       if (!current.exists() && active) {
         if (token.signInProvider === 'password' && !(await readProfile(user.uid))) { set('profile'); return; }
-        await runTransaction(db, async tx => {
-          if (!(await tx.get(ref)).exists()) tx.set(ref, { email: user.email, status: 'pending', createdAt: serverTimestamp() });
-        });
+        set('application');
+        return;
       }
       if (!active) return;
       dispose = onSnapshot(ref, { includeMetadataChanges: true }, value => {
-        if (value.metadata.fromCache) return;
-        const status = value.data()?.status as AccessStatus | undefined;
-        set(status === 'approved' || status === 'rejected' || status === 'pending' ? status : 'error');
-      }, () => set('error'));
+        if (value.metadata.fromCache || value.metadata.hasPendingWrites) return;
+        clearExpiry();
+        const data = value.data();
+        if (data?.email !== user.email) { set('error'); return; }
+        const paidAt = data.invoicePaidAt?.toMillis?.();
+        const until = data.invoiceAccessUntil?.toMillis?.();
+        const refresh = () => {
+          if (!active) return;
+          const state = invoiceAccessState(data.status, paidAt, until, data.invoiceConfirmedBy);
+          set(state);
+          if (state === 'active') expiry = window.setTimeout(refresh, Math.max(1, Math.min(until - Date.now(), 2_147_483_647)));
+        };
+        refresh();
+      }, () => { clearExpiry(); set('error'); });
     })().catch(() => set('error'));
-    return () => { active = false; dispose?.(); };
+    return () => { active = false; clearExpiry(); dispose?.(); };
   }, [user, retry]);
 
   function switchMode(next: Mode, focus = false) {
@@ -135,6 +147,20 @@ export default function Landing() {
     finally { setBusy(false); }
   }
 
+  async function requestPlan() {
+    if (!user?.email || !db || busy || gate !== 'application') return;
+    const email = user.email;
+    const ref = doc(db, accessCollection, user.uid);
+    setBusy(true); setMessage('');
+    try {
+      await runTransaction(db, async tx => {
+        if (!(await tx.get(ref)).exists()) tx.set(ref, { email, status: 'pending', createdAt: serverTimestamp() });
+      });
+      setRetry(x => x + 1);
+    } catch { setMessage('Je aanvraag is niet verstuurd. Probeer het opnieuw.'); }
+    finally { setBusy(false); }
+  }
+
   async function googleLogin() {
     if (!auth || busy) return;
     setBusy(true); setMessage('');
@@ -171,7 +197,7 @@ export default function Landing() {
   }
 
   const logout = () => { setMessage(''); setMode('Inloggen'); setGate('checking'); setAdminPanel(false); if (auth) void signOut(auth); };
-  if (!pricing && user && (gate === 'approved' || (gate === 'admin' && !adminPanel))) return (
+  if (!pricing && user && (gate === 'active' || (gate === 'admin' && !adminPanel))) return (
     <Suspense fallback={<div className="sp-studio-loading" role="status">Studio laden…</div>}>
       <Studio key={user.uid} theme={theme} toggleTheme={toggleTheme} accountEmail={user.email} accountName={user.displayName} accountUid={user.uid}
         isTester={user.email === testEmail} onLogout={logout}
@@ -202,18 +228,19 @@ export default function Landing() {
 
     {pricing ? <main className="sp-wrap sp-price">
       <span className="sp-eyebrow"><AudioLines size={17} /> Abonnement</span>
-      <h1>SpeechOS vanaf €100 per maand</h1>
+      <h1>SpeechOS vanaf €{startPlan.euros} per maand</h1>
       <p>Voor makers die geregeld voice-overs, dialogen of transcripties nodig hebben.</p>
       <section className="sp-card sp-plan" aria-labelledby="plan-title">
         <h2 id="plan-title">SpeechOS Start</h2>
-        <p><span className="sp-price-number">€100</span> per maand</p>
+        <p><span className="sp-price-number">€{startPlan.euros}</span> per maand</p>
         <ul>
-          <li><Check size={18}/><span><strong>120 transcriptieminuten</strong> per maand. Dit zijn minuten van de bronopname.</span></li>
-          <li><Check size={18}/><span><strong>60 audiogeneraties</strong> per maand. Eén voice-over of dialoogaanvraag telt als één generatie.</span></li>
-          <li><Check size={18}/><span>Je kunt de studio pas gebruiken nadat de beheerder je aanvraag heeft goedgekeurd.</span></li>
+          <li><Check size={18}/><span><strong>{startPlan.transcriptMinutes} transcriptieminuten</strong> per kalendermaand. Maximaal {maxTranscriptSeconds / 60} minuten per opname.</span></li>
+          <li><Check size={18}/><span><strong>{startPlan.generations} audiogeneraties</strong> per kalendermaand. Een voice-over of dialoog telt als één generatie; een batch telt per item.</span></li>
+          <li><Check size={18}/><span>Toegang na goedkeuring van je aanvraag en bevestiging van je factuurbetaling.</span></li>
         </ul>
-        <p>Abonnementen zijn nog niet online af te sluiten. Vraag toegang aan om de start en het abonnement af te stemmen.</p>
-        <a className="sp-button sp-primary" href="/registreren/">Vraag toegang aan <ArrowRight size={17}/></a>
+        <p>Vraag het Start-pakket aan. Na goedkeuring ontvang je de factuur apart. Er is geen online betaling en we schrijven niets automatisch af.</p>
+        <p>Je werkruimte toont het resterende tegoed. Verwerking die mislukt telt niet mee.</p>
+        <a className="sp-button sp-primary" href="/registreren/">Vraag het Start-pakket aan <ArrowRight size={17}/></a>
       </section>
     </main> : user && gate === 'admin' ? <main className="sp-wrap sp-admin">
       <AccessAdmin openStudio={() => setAdminPanel(false)} />
@@ -231,15 +258,22 @@ export default function Landing() {
         {(loginPage || registration || Boolean(user)) && <section ref={panel} className="sp-card sp-form" aria-labelledby="access-title">
           <span className="sp-eyebrow"><ShieldCheck size={17} /> Toegang op aanvraag</span>
           {!loaded || (user && gate === 'checking') ? <h2 id="access-title" role="status">Toegang controleren…</h2> :
-            user ? gate === 'profile' ? <>
+            user ? gate === 'application' ? <>
+              <h2 id="access-title">Vraag het Start-pakket aan</h2>
+              <p>SpeechOS Start kost €{startPlan.euros} per maand. De beheerder beoordeelt je aanvraag. Bij goedkeuring ontvang je de factuur apart. Indienen kost nu niets.</p>
+              <button type="button" className="sp-button sp-primary" disabled={busy} onClick={() => void requestPlan()}>{busy ? 'Aanvraag versturen…' : 'Verstuur mijn aanvraag'}</button>
+              <a className="sp-button sp-secondary" href="/prijzen/">Bekijk het pakket</a>
+            </> : gate === 'profile' ? <>
               <h2 id="access-title">Maak je aanvraag af</h2>
-              <p>Je e-mailadres is bevestigd. Vul je profiel in om toegang aan te vragen.</p>
+              <p>Je e-mailadres is bevestigd. Vul je profiel aan. Daarna kun je je aanvraag versturen.</p>
               <form onSubmit={finishProfile}><ProfileFields profile={{name:user.displayName ?? ''}} />
                 <button className="sp-button sp-primary sp-submit" disabled={busy}>Sla profiel op</button></form>
             </> : <>
-              <h2 id="access-title">{gate === 'verify' ? 'Bevestig je e-mailadres' : gate === 'pending' ? 'Wacht op goedkeuring' : gate === 'rejected' ? 'Geen toegang tot de studio' : gate === 'unsupported' ? 'Deze inlogmethode is niet toegestaan' : 'Toegang niet gecontroleerd'}</h2>
+              <h2 id="access-title">{gate === 'verify' ? 'Bevestig je e-mailadres' : gate === 'pending' ? 'Wacht op beoordeling' : gate === 'awaiting-invoice' ? 'Aanvraag goedgekeurd' : gate === 'invoice-expired' ? 'Je betaalde periode is voorbij' : gate === 'rejected' ? 'Geen toegang tot de studio' : gate === 'unsupported' ? 'Deze inlogmethode is niet toegestaan' : 'Toegang niet gecontroleerd'}</h2>
               <p>{gate === 'verify' ? 'Open de link in je mailbox. Bevestig daarna hieronder om je aanvraag af te ronden.' :
-                gate === 'pending' ? 'Je aanvraag staat bij de beheerder. Na goedkeuring krijg je toegang tot de studio.' :
+                gate === 'pending' ? 'De beheerder beoordeelt je aanvraag. Bij goedkeuring ontvang je de factuur apart.' :
+                gate === 'awaiting-invoice' ? 'We regelen de factuur apart. De studio opent zodra de beheerder je betaling heeft bevestigd.' :
+                gate === 'invoice-expired' ? 'De studio opent opnieuw zodra de beheerder je betaling voor een nieuwe periode bevestigt.' :
                 gate === 'rejected' ? 'Je aanvraag is niet goedgekeurd of je toegang is ingetrokken.' :
                 gate === 'unsupported' ? 'Log uit en gebruik je e-mailadres en wachtwoord.' :
                 'We konden je aanvraag niet ophalen. Probeer opnieuw.'}</p>
@@ -249,7 +283,7 @@ export default function Landing() {
               </div> : gate !== 'unsupported' && <button className="sp-button sp-secondary" onClick={() => setRetry(x => x + 1)}>Status vernieuwen</button>}
             </> : <>
               <h2 id="access-title">{mode}</h2>
-              <p>{mode === 'Registreren' ? 'Bevestig je e-mailadres. Daarna beslist de beheerder over toegang.' : mode === 'Inloggen' ? 'Log in om je aanvraag te bekijken of de studio te openen.' : 'Ontvang een link om je wachtwoord opnieuw in te stellen.'}</p>
+              <p>{mode === 'Registreren' ? 'Maak een account en bevestig je e-mailadres. Daarna kun je het Start-pakket op factuur aanvragen.' : mode === 'Inloggen' ? 'Log in om je aanvraag te bekijken of de studio te openen.' : 'Ontvang een link om je wachtwoord opnieuw in te stellen.'}</p>
               <form onSubmit={submit}>
                 {mode === 'Registreren' && <ProfileFields />}
                 <label>E-mailadres<input type="email" name="email" autoComplete="email" required /></label>

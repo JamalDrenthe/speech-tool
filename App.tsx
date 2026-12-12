@@ -14,6 +14,8 @@ import { readProfile, saveProfile, type WorkspaceProfile } from './services/work
 import './workspace.css';
 import StaticWaveform from './components/StaticWaveform';
 import TiltCard from './components/TiltCard';
+import { ownerEmail } from './services/speechAccess';
+import { prepareTranscript } from './utils/prepareTranscript';
 import { generateSpeech, generateDialogue, transcribeMedia } from './services/geminiService';
 import {
   decodeBase64,
@@ -359,25 +361,21 @@ const App: React.FC<StudioProps> = ({ theme, toggleTheme, accountEmail, accountU
   };
 
   const handleTranscribe = async (file: File, options?: TranscribeOptions): Promise<string> => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onloadend = async () => {
-        try {
-          const resultStr = reader.result as string;
-          const base64Data = resultStr.split(',')[1];
-          const result = await transcribeMedia(base64Data, file.type, options);
-          void saveToHistory({mode:'transcribe',status:'done',title:file.name,text:result});
-          resolve(result);
-        } catch (err) {
-          void saveToHistory({mode:'transcribe',status:'failed',title:file.name});
-          reject(err);
-        }
-      };
-      reader.onerror = () => {
-        reject(new Error('Failed to read the media file.'));
-      };
-      reader.readAsDataURL(file);
-    });
+    try {
+      const media = accountEmail === ownerEmail ? file : await prepareTranscript(file);
+      const data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Het audiobestand kon niet worden gelezen.'));
+        reader.readAsDataURL(media);
+      });
+      const result = await transcribeMedia(data.split(',')[1], media.type, options);
+      void saveToHistory({mode:'transcribe',status:'done',title:file.name,text:result});
+      return result;
+    } catch (error) {
+      void saveToHistory({mode:'transcribe',status:'failed',title:file.name});
+      throw error;
+    }
   };
 
   const playAudio = useCallback(

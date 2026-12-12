@@ -39,11 +39,28 @@ service cloud.firestore {
         request.resource.data.email == request.auth.token.email &&
         request.resource.data.status == 'pending' &&
         request.resource.data.createdAt == request.time;
-      allow update: if admin() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedAt','reviewedBy']) &&
-        request.resource.data.status in ['approved','rejected'] &&
-        request.resource.data.reviewedAt == request.time &&
-        request.resource.data.reviewedBy == request.auth.uid;
+      function reviewChange() {
+        let next = request.resource.data;
+        return next.diff(resource.data).affectedKeys().hasOnly([
+            'status','reviewedAt','reviewedBy','invoicePaidAt','invoiceAccessUntil','invoiceConfirmedBy'
+          ]) &&
+          next.status in ['approved','rejected'] &&
+          next.status != resource.data.status &&
+          next.reviewedAt == request.time && next.reviewedBy == request.auth.uid &&
+          !next.keys().hasAny(['invoicePaidAt','invoiceAccessUntil','invoiceConfirmedBy']);
+      }
+      function paidInvoice() {
+        let next = request.resource.data;
+        let oldEnd = resource.data.get('invoiceAccessUntil', null);
+        return resource.data.status == 'approved' &&
+          next.diff(resource.data).affectedKeys().hasOnly(['invoicePaidAt','invoiceAccessUntil','invoiceConfirmedBy']) &&
+          next.invoicePaidAt == request.time && next.invoiceConfirmedBy == request.auth.uid &&
+          next.invoiceAccessUntil is timestamp &&
+          next.invoiceAccessUntil > request.time &&
+          next.invoiceAccessUntil <= request.time + duration.value(366, 'd') &&
+          (!(oldEnd is timestamp) || next.invoiceAccessUntil > oldEnd);
+      }
+      allow update: if admin() && (reviewChange() || paidInvoice());
     }
   }
 }

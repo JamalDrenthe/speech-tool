@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, AudioLines, Captions, CircleHelp, Clock3, Download, FolderOpen, Mic, ShieldCheck, UserRound, Users } from 'lucide-react';
 import ProfileFields, { profileFrom } from './ProfileFields';
+import { currentUsage, type StudioUsage } from '../services/geminiService';
+import { startPlan } from '../services/speechPlan';
 import { type WorkspaceProfile } from '../services/workspaceProfile';
 import { deleteProject, readProject, writeProject, type Project, type ProjectDraft, type ProjectMode } from '../services/projectHistory';
 
@@ -35,6 +37,8 @@ interface Props {
 export default function WorkspaceDashboard(p: Props) {
   const [filter,setFilter] = useState<'all' | ProjectMode>('all');
   const [selected,setSelected] = useState<Project>();
+  const [quota,setQuota] = useState<StudioUsage>();
+  const [quotaError,setQuotaError] = useState(false);
   const [pendingDelete,setPendingDelete] = useState<string>();
   const [operation,setOperation] = useState('');
   const [feedback,setFeedback] = useState('');
@@ -42,6 +46,13 @@ export default function WorkspaceDashboard(p: Props) {
   const detail = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   useEffect(() => { titleRef.current?.focus(); }, [p.view]);
+  useEffect(() => {
+    if (p.admin || p.view !== 'dashboard') return;
+    let active = true;
+    setQuota(undefined); setQuotaError(false);
+    currentUsage().then(q => { if (active) setQuota(q); }, () => { if (active) setQuotaError(true); });
+    return () => { active = false; };
+  }, [p.admin, p.uid, p.view]);
   useEffect(() => {
     if (!selected?.sound) { setAudioURL(''); return; }
     const url = URL.createObjectURL(selected.sound);
@@ -172,7 +183,13 @@ export default function WorkspaceDashboard(p: Props) {
       <aside className="workspace-aside">
         <section className="workspace-card">
           <h2><AudioLines size={19}/> {p.admin ? 'Beheerderstoegang' : 'Abonnement'}</h2>
-          <p>{p.admin ? 'Geen SpeechOS-generatielimiet. De gedeelde Gemini-limieten blijven gelden.' : 'Tegoed en betalingen zijn nog niet automatisch gekoppeld.'}</p>
+          {p.admin ? <p>Geen SpeechOS-generatielimiet. De gedeelde Gemini-limieten blijven gelden.</p> : <>
+            <p>SpeechOS Start · per kalendermaand</p>
+            {quota ? <dl>
+              <dt>Audiogeneraties over</dt><dd>{quota.generationsLeft} / {startPlan.generations}</dd>
+              <dt>Transcriptietijd over</dt><dd>{Math.floor(quota.transcriptSecondsLeft / 60)} min {quota.transcriptSecondsLeft % 60} s</dd>
+            </dl> : <p role="status">{quotaError ? 'Je tegoed kon niet worden opgehaald.' : 'Tegoed ophalen…'}</p>}
+          </>}
           <p className="workspace-subtle">{recentDone} {recentDone===1?'voltooid project':'voltooide projecten'} in je recente geschiedenis.</p>
           {!p.admin && <a className="workspace-link" href="/prijzen/">Bekijk het Start-pakket</a>}
         </section>
