@@ -212,10 +212,11 @@ export default function Landing() {
     <header className="sp-top"><div className="sp-wrap sp-top-inner">
       <Brand />
       <div className="sp-header-controls">
-        <button className="studio-header-action" type="button" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Licht thema' : 'Donker thema'}>
-          {theme === 'dark' ? <Sun size={19} /> : <Moon size={19} />}
-        </button>
         <SiteMenu email={user?.email} isAdmin={gate === 'admin'}>
+          <button type="button" onClick={toggleTheme} data-menu-keep-open>
+            {theme === 'dark' ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+            {theme === 'dark' ? 'Licht thema' : 'Donker thema'}
+          </button>
           {pricing || loginPage || registration ? <a href="/">Naar SpeechOS</a> : !user && <a href="/#mogelijkheden">Mogelijkheden</a>}
           {!user && <><a href="/inloggen/" aria-current={loginPage ? 'page' : undefined}>Inloggen</a>
             <a href="/registreren/" aria-current={registration ? 'page' : undefined}>Registreren</a></>}

@@ -11,9 +11,11 @@ export default function SiteMenu({ children, email, isAdmin }: MenuProps) {
   const [open, setOpen] = useState(false);
   const wrapper = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const panelId = useId();
   useEffect(() => {
     if (!open) return;
+    panel.current?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus();
     function closeOutside(event: PointerEvent) {
       if (event.target instanceof Node && !wrapper.current?.contains(event.target)) setOpen(false);
     }
@@ -37,8 +39,11 @@ export default function SiteMenu({ children, email, isAdmin }: MenuProps) {
       aria-controls={open ? panelId : undefined} onClick={() => setOpen(value => !value)}>
       {open ? <X size={21} aria-hidden="true" /> : <Menu size={21} aria-hidden="true" />}
     </button>
-    {open && <nav className="studio-site-menu-panel" id={panelId} aria-label="SpeechOS-menu" onClick={event => {
-      if (event.target instanceof Element && event.target.closest('button,a')) setOpen(false);
+    {open && <nav ref={panel} className="studio-site-menu-panel" id={panelId} aria-label="SpeechOS-menu" onClick={event => {
+      const action = event.target instanceof Element && event.target.closest('button,a');
+      if (!action || action.hasAttribute('data-menu-keep-open')) return;
+      setOpen(false);
+      if (document.activeElement && panel.current?.contains(document.activeElement)) trigger.current?.focus();
     }}>
       {email && <div className="studio-site-menu-account">
         <strong>{email}</strong>
