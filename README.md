@@ -1,6 +1,10 @@
-# Speech Tool
+# Speech OS
 
-Speech Tool is een webapplicatie voor hoogwaardige spraakaudio, gesprekken met meerdere stemmen en transcriptie van audio- en videobestanden.
+[Open Speech OS](https://speech.jamaldrenthe.com/) · [Portfolio](https://jamaldrenthe.com/)
+
+Speech OS is een browserstudio voor spraakgeneratie, dialogen met meerdere stemmen en transcriptie van audio en video. Je kunt stemmen instellen, scènes samenstellen, een microfoonopname transcriberen en gegenereerde audio als WAV exporteren.
+
+De publieke site staat online. Productietoegang en credits worden serverzijdig gecontroleerd. De abonnementsflow is getest met gesimuleerde gegevens, niet met een echte betaling.
 
 ## Functionaliteiten
 
@@ -68,3 +72,4 @@ Speech Tool is een webapplicatie voor hoogwaardige spraakaudio, gesprekken met m
 ├── package.json            # Dependencies en scripts
 └── vite.config.ts          # Vite-configuratie
 ```
+
